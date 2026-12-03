@@ -17,7 +17,13 @@
 
 ## اجرا
 
+مخزن کد: https://github.com/atikia92-afk/hamjalaseh
+
+نمونه منتشرشده: https://hamjalaseh-ati.kian-may86.chatgpt.site
+
 فایل‌های dist را از یک سرور استاتیک ارائه کنید. برای میکروفون HTTPS یا localhost لازم است. به وابستگی یا build نیاز ندارد. قلم Vazirmatn از Google Fonts دریافت می‌شود و Tahoma جایگزین محلی است.
+
+برای اجرای محلی با Node.js، دستور `node preview.cjs` را اجرا و نشانی http://127.0.0.1:5178 را باز کنید.
 
 ## مسیر نسخه واقعی
 

@@ -24,7 +24,7 @@ const dateText = (d, options = {}) => new Intl.DateTimeFormat('fa-IR', {timeZone
 const todayISO = () => new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const STORE = 'hamjalaseh-v1';
 const seed = {
- people:[{id:'p1',name:'آتیه کیایی',role:'مدیر جلسه',color:'#e7eee8',sample:false},{id:'p2',name:'علی رضایی',role:'مدیر محصول',color:'#e8edf6',sample:false},{id:'p3',name:'سارا احمدی',role:'مدیر عملیات',color:'#f3e9e3',sample:false},{id:'p4',name:'محمد کریمی',role:'مسئول مالی',color:'#ede9f4',sample:false}],
+ people:[{id:'p1',name:'عطیه کیایی',role:'مدیر جلسه',color:'#e7eee8',sample:false},{id:'p2',name:'علی رضایی',role:'مدیر محصول',color:'#e8edf6',sample:false},{id:'p3',name:'سارا احمدی',role:'مدیر عملیات',color:'#f3e9e3',sample:false},{id:'p4',name:'محمد کریمی',role:'مسئول مالی',color:'#ede9f4',sample:false}],
  meetings:[
  {id:'m3',title:'بازنگری برنامه رشد · جلسه سوم',date:'2026-12-03T06:30:00Z',duration:52,status:'draft',chain:'growth',parent:'m2',people:['p1','p2','p3','p4'],sample:true,minutes:'هدف جلسه\nبررسی پیشرفت برنامه رشد و جمع‌بندی اقدامات باقی‌مانده از جلسه قبل.\n\nمحورهای گفت‌وگو\nتیم محصول گزارش اولیه مسیر ثبت‌نام را ارائه کرد. تیم عملیات اعلام کرد جمع‌آوری بازخورد مشتریان تا هفته آینده تکمیل می‌شود.\n\nجمع‌بندی\nاولویت این هفته رفع موانع ثبت‌نام و تکمیل گزارش بازخورد مشتریان است. تعیین بودجه نهایی به جلسه بعد موکول شد.',transcript:[{id:'t1',speaker:'p1',time:'00:34',text:'بیایید اول مصوبات جلسه قبل را مرور کنیم. علی، گزارش مسیر ثبت‌نام به کجا رسید؟'},{id:'t2',speaker:'p2',time:'01:12',text:'نسخه اولیه آماده است. پیشنهاد من این است که فعلاً دو مرحله غیرضروری را از ثبت‌نام حذف کنیم.'},{id:'t3',speaker:'p3',time:'02:48',text:'من بازخورد ده مشتری را جمع کرده‌ام. گزارش کامل را تا دوشنبه می‌فرستم.'},{id:'t4',speaker:null,time:'04:10',text:'برای بودجه، لازم است اول هزینه اجرای هر گزینه مشخص شود.'}],recordings:[]},
  {id:'m2',title:'بازنگری برنامه رشد · جلسه دوم',date:'2026-11-29T07:00:00Z',duration:45,status:'closed',chain:'growth',parent:'m1',people:['p1','p2','p3'],sample:true,minutes:'هدف جلسه\nپیگیری مسیر جذب مشتری و تعیین مسئول اقدامات.\n\nجمع‌بندی\nتیم محصول مسئول تهیه گزارش مسیر ثبت‌نام شد. تیم عملیات بازخورد مشتریان را جمع‌آوری می‌کند.\n\nاین صورت‌جلسه با داده نمونه نمایش داده شده است.',transcript:[],recordings:[]},
@@ -43,6 +43,9 @@ let state;
 try {state = JSON.parse(localStorage.getItem(STORE)) || structuredClone(seed);} catch {state = structuredClone(seed);}
 if(!state?.meetings || !state?.people || !state?.decisions) state = structuredClone(seed);
 function save(){try{localStorage.setItem(STORE, JSON.stringify(state));return true;}catch{toast('فضای مرورگر برای ذخیره کافی نیست؛ لطفاً خروجی بگیرید.');return false;}}
+// Correct the original sample name in existing browsers without resetting their data.
+const originalHost = state.people.find(p => p.id === 'p1' && p.name === 'آتیه کیایی');
+if(originalHost){originalHost.name = 'عطیه کیایی';save();}
 const person = id => state.people.find(p => p.id === id);
 const meeting = id => state.meetings.find(m => m.id === id);
 const nameOf = id => person(id)?.name || 'تعیین نشده';

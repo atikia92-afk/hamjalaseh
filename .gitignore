@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env.*
+!.env.example
+*.log
+*.tar.gz
+*.webm
+*.m4a
+*.mp3
+*.wav
+*.ogg
+.DS_Store
+Thumbs.db
