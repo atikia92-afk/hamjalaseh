@@ -1,14 +1,30 @@
 <!doctype html>
 <html lang="fa" dir="rtl">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="refresh" content="0; url=./dist/">
-  <title>هم‌جلسه — ورود به اپ</title>
-  <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f7f8;font:18px Tahoma,sans-serif;color:#213638}a{color:#176b60;line-height:2;text-align:center;padding:24px}</style>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172f32"><meta name="description" content="اشوین؛ فضای فارسی برای جلسه‌ها، صورت‌جلسه‌ها و پیگیری تصمیم‌ها">
+  <title>اشوین — همراه مدیر در جلسه‌ها</title>
+  <link rel="stylesheet" href="dist/styles.css">
 </head>
 <body>
-  <a href="./dist/">در حال باز کردن هم‌جلسه…<br>اگر منتقل نشدید، اینجا بزنید.</a>
-  <script>location.replace('./dist/' + location.hash);</script>
-</body>
-</html>
+  <aside class="sidebar">
+    <a class="brand" href="#dashboard"><span class="brand-symbol">ا<span>ش</span></span><div>اشوین<small>همراه مدیر در جلسه‌ها</small></div></a>
+    <div class="workspace"><span class="workspace-icon">آ</span><div>فضای کاری من<small>دستیار جلسات فارسی</small></div><span class="workspace-chevron">⌄</span></div>
+    <nav aria-label="منوی اصلی">
+      <a href="#dashboard" data-nav="dashboard"><span data-icon="dashboard"></span>نمای کلی</a>
+      <a href="#meetings" data-nav="meetings"><span data-icon="meetings"></span>جلسه‌ها<span class="nav-count" id="navCount"></span></a>
+      <a href="#decisions" data-nav="decisions"><span data-icon="check"></span>مصوبات و پیگیری‌ها</a>
+      <a href="#people" data-nav="people"><span data-icon="people"></span>افراد و گوینده‌ها</a>
+    </nav>
+    <div class="sidebar-bottom"><div class="voice-art" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><strong>با خیال راحت، در جلسه باشید.</strong><p>تصمیم‌ها را ثبت کنید و پیگیری‌ها را به جریان بیندازید.</p><button class="text-button" id="aboutBtn">درباره این نسخه <span data-icon="info"></span></button></div>
+    <div class="profile"><span class="avatar">م</span><div>مدیر فضای کاری<small>نسخه طراحی و آزمایش</small></div><span class="online-label">فارسی</span></div>
+  </aside>
+  <div class="shell">
+    <header class="topbar"><div class="breadcrumb">فضای کاری <span>/</span> <strong id="pageCrumb">نمای کلی</strong></div><div class="topbar-tools"><span class="demo-pill">نسخه آزمایشی · داده نمونه</span><span id="today" class="today"></span><button class="icon-button" id="helpBtn" aria-label="راهنمای نسخه"><span data-icon="info"></span></button></div></header>
+    <main id="main" tabindex="-1"></main>
+    <footer>اشوین <span>·</span> از گفت‌وگو تا اقدام <span class="footer-storage">اطلاعات این نسخه در همین مرورگر نگهداری می‌شود.</span></footer>
+  </div>
+  <dialog id="dialog"><div id="dialogContent"></div></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="dist/app.js"></script>
+</body></html>
