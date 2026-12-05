@@ -1,0 +1,23 @@
+[Unit]
+Description=Ashvin Persian transcription and anonymous speaker diarization
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=ashvin
+StateDirectoryMode=0700
+LoadCredential=access.sha256:/etc/ashvin/access.sha256
+Environment=ASHVIN_ACCESS_HASH_FILE=%d/access.sha256
+Environment=ASHVIN_ORIGINS=https://ashvin.atiekiaee.ir,https://hamjalaseh-ati.kian-may86.chatgpt.site
+ExecStart=/usr/bin/python3 /opt/ashvin/speech_service.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

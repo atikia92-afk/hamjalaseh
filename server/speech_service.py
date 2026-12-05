@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""Single-workspace Speechmatics proxy. No speaker recognition or voiceprints."""
+import hashlib
+import hmac
+import json
+import math
+import os
+import re
+import sqlite3
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+MAX_AUDIO = 25 * 1024 * 1024
+PROVIDER_URL = "https://eu1.asr.api.speechmatics.com/v2"
+EXTENSIONS = {"webm", "wav", "mp3", "m4a", "mp4", "ogg", "flac", "mpeg", "mpga"}
+JOB_ID = re.compile(r"[a-zA-Z0-9_-]{5,100}\Z")
+
+
+class ServiceError(Exception):
+    def __init__(self, status, code, message):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+def normalize_transcript(data):
+    """Only retain text/times/anonymous labels; never retain voice identifiers."""
+    segments, speakers = [], set()
+    current = None
+    unknown = False
+    results = data.get("results")
+    if not isinstance(results, list):
+        raise ServiceError(502, "invalid_output", "پاسخ متن سرویس معتبر نیست.")
+    for item in results:
+        if item.get("type") not in ("word", "punctuation"):
+            continue
+        alternatives = item.get("alternatives") or []
+        if not alternatives:
+            continue
+        content = alternatives[0].get("content", "")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        if item["type"] == "punctuation":
+            if current:
+                current["text"] += content
+            continue
+        label = alternatives[0].get("speaker")
+        label = label[:32] if isinstance(label, str) and label not in ("UU", "", "unknown") else None
+        if label:
+            speakers.add(label)
+        else:
+            unknown = True
+        try:
+            start, end = float(item["start_time"]), float(item["end_time"])
+            if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end < start:
+                continue
+        except (KeyError, ValueError, TypeError):
+            continue
+        if (not current or current["speaker"] != label or start - current["end"] > 1.5
+                or len(current["text"]) > 450
+                or (current["text"].endswith((".", "؟", "?", "!")) and start - current["start"] > 10)):
+            current = {"start": start, "end": end, "speaker": label, "text": content}
+            segments.append(current)
+        else:
+            current["text"] += " " + content
+            current["end"] = max(end, current["end"])
+    return {"language": "fa", "segments": segments, "speakerCount": len(speakers),
+            "unknownSpeech": unknown, "text": "\n".join(s["text"] for s in segments)}
+
+
+class SpeechService:
+    def __init__(self, directory, access_hash, provider=None, daily_limit=20):
+        self.directory = Path(directory)
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.access_hash = access_hash.strip()
+        if not re.fullmatch(r"[a-f0-9]{64}", self.access_hash):
+            raise ValueError("A SHA-256 access-code hash is required")
+        self.lock = threading.RLock()
+        self.submit_lock = threading.Lock()
+        self.provider = provider or self.provider_request
+        self.daily_limit = daily_limit
+        self.failures = {}
+        self.db = sqlite3.connect(self.directory / "jobs.sqlite3", check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("""CREATE TABLE IF NOT EXISTS jobs (
+            id TEXT PRIMARY KEY, request_id TEXT UNIQUE, created REAL, updated REAL,
+            status TEXT, provider_id TEXT, result TEXT, error TEXT)""")
+        self.db.execute("UPDATE jobs SET status='failed', error=? WHERE status='submitting'",
+                        ("ارسال قبلی کامل نشد؛ وضعیت آن را در حساب Speechmatics بررسی کنید.",))
+        self.db.commit()
+
+    def api_key(self):
+        try:
+            return json.loads((self.directory / "provider.json").read_text())["api_key"]
+        except (OSError, ValueError, KeyError):
+            return ""
+
+    def authenticate(self, authorization, address):
+        now = time.time()
+        with self.lock:
+            self.failures = {k: v for k, v in self.failures.items() if now - v[0] < 600}
+            failed = self.failures.get(address, (now, 0))
+            if failed[1] >= 15:
+                raise ServiceError(429, "auth_limit", "تلاش‌های ناموفق زیاد است؛ ده دقیقه بعد دوباره تلاش کنید.")
+        token = authorization[7:] if authorization.startswith("Bearer ") else ""
+        if not token or not hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), self.access_hash):
+            with self.lock:
+                self.failures[address] = (failed[0], failed[1] + 1)
+            raise ServiceError(401, "unauthorized", "کد دسترسی پردازش درست نیست.")
+        with self.lock:
+            self.failures.pop(address, None)
+
+    def provider_request(self, method, path, body=None, content_type=None, key=None):
+        headers = {"Authorization": "Bearer " + (key or self.api_key()), "Accept": "application/json"}
+        if content_type:
+            headers["Content-Type"] = content_type
+        request = urllib.request.Request(PROVIDER_URL + path, data=body, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                raw = response.read(10 * 1024 * 1024 + 1)
+                if len(raw) > 10 * 1024 * 1024:
+                    raise ServiceError(502, "output_large", "پاسخ سرویس بیش از حد بزرگ است.")
+                return json.loads(raw)
+        except urllib.error.HTTPError as error:
+            if error.code in (401, 403):
+                raise ServiceError(503, "provider_auth", "کلید یا دسترسی حساب Speechmatics را بررسی کنید.") from None
+            if error.code == 429:
+                raise ServiceError(429, "provider_limit", "سهمیه یا ظرفیت سرویس پر است؛ کمی بعد تلاش کنید.") from None
+            raise ServiceError(502, "provider_error", "سرویس پردازش درخواست را نپذیرفت؛ فایل و حساب سرویس را بررسی کنید.") from None
+        except (OSError, urllib.error.URLError, TimeoutError, ValueError):
+            raise ServiceError(502, "provider_unavailable", "ارتباط با سرویس پردازش برقرار نشد.") from None
+
+    def configure(self, key):
+        if not isinstance(key, str) or not 16 <= len(key.strip()) <= 8192 or "\n" in key or "\r" in key:
+            raise ServiceError(400, "invalid_key", "کلید API معتبر را وارد کنید.")
+        key = key.strip()
+        self.provider("GET", "/jobs?limit=1", key=key)
+        with self.lock:
+            target = self.directory / "provider.json"
+            temporary = self.directory / (".provider-" + uuid.uuid4().hex)
+            with open(temporary, "x", encoding="utf-8") as stream:
+                os.chmod(temporary, 0o600)
+                json.dump({"api_key": key}, stream)
+            os.replace(temporary, target)
+        return {"configured": True, "provider": "Speechmatics"}
+
+    def cleanup(self):
+        self.db.execute("DELETE FROM jobs WHERE created < ?", (time.time() - 86400,))
+        self.db.commit()
+
+    @staticmethod
+    def public_job(row):
+        output = {"id": row["id"], "status": row["status"], "error": row["error"]}
+        if row["result"]:
+            output["result"] = json.loads(row["result"])
+        return output
+
+    def submit(self, audio, filename, request_id):
+        if not isinstance(request_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{8,100}", request_id):
+            raise ServiceError(400, "request_id", "شناسه درخواست معتبر نیست.")
+        extension = filename.lower().rsplit(".", 1)[-1]
+        if extension not in EXTENSIONS or not audio or len(audio) > MAX_AUDIO:
+            raise ServiceError(400, "invalid_audio", "فایل صوتی معتبر و حداکثر ۲۵ مگابایت انتخاب کنید.")
+        with self.lock:
+            self.cleanup()
+            existing = self.db.execute("SELECT * FROM jobs WHERE request_id=?", (request_id,)).fetchone()
+            if existing:
+                return self.public_job(existing)
+            if not self.api_key():
+                raise ServiceError(503, "not_configured", "ابتدا کلید Speechmatics را در راه‌اندازی پردازش ثبت کنید.")
+            used = self.db.execute("SELECT COUNT(*) FROM jobs WHERE created > ?", (time.time() - 86400,)).fetchone()[0]
+            if used >= self.daily_limit:
+                raise ServiceError(429, "daily_limit", "سقف پردازش روزانه این فضای کاری پر شده است.")
+            if self.db.execute("SELECT 1 FROM jobs WHERE status IN ('submitting','processing')").fetchone():
+                raise ServiceError(409, "busy", "ابتدا پردازش فایل قبلی را کامل کنید.")
+            identifier = str(uuid.uuid4())
+            now = time.time()
+            self.db.execute("INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)",
+                            (identifier, request_id, now, now, "submitting", None, None, None))
+            self.db.commit()
+        boundary = "ashvin-" + uuid.uuid4().hex
+        config = {"type": "transcription", "transcription_config": {
+            "language": "fa", "operating_point": "enhanced", "diarization": "speaker"}}
+        # Never request get_speakers, speaker identifiers, enrollment, or recognition.
+        payload = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n".encode()
+                   + json.dumps(config).encode() + f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"data_file\"; filename=\"meeting.{extension}\"\r\nContent-Type: application/octet-stream\r\n\r\n".encode()
+                   + audio + f"\r\n--{boundary}--\r\n".encode())
+        try:
+            result = self.provider("POST", "/jobs", payload, "multipart/form-data; boundary=" + boundary)
+            provider_id = result.get("id", "")
+            if not isinstance(provider_id, str) or not JOB_ID.fullmatch(provider_id):
+                raise ServiceError(502, "invalid_job", "سرویس شناسه پردازش معتبر برنگرداند.")
+            with self.lock:
+                self.db.execute("UPDATE jobs SET provider_id=?,status='processing',updated=? WHERE id=?",
+                                (provider_id, time.time(), identifier))
+                self.db.commit()
+        except ServiceError as error:
+            with self.lock:
+                self.db.execute("UPDATE jobs SET status='failed',error=? WHERE id=?", (error.message, identifier))
+                self.db.commit()
+            raise
+        with self.lock:
+            return self.public_job(self.db.execute("SELECT * FROM jobs WHERE id=?", (identifier,)).fetchone())
+
+    def poll(self, identifier):
+        with self.lock:
+            self.cleanup()
+            row = self.db.execute("SELECT * FROM jobs WHERE id=?", (identifier,)).fetchone()
+            if not row:
+                raise ServiceError(404, "job_missing", "این نتیجه موجود نیست یا مهلت ۲۴ساعته دریافت آن گذشته است.")
+            if row["status"] != "processing" or time.time() - row["updated"] < 5:
+                return self.public_job(row)
+            self.db.execute("UPDATE jobs SET updated=? WHERE id=?", (time.time(), identifier))
+            self.db.commit()
+        provider_id = row["provider_id"]
+        status = self.provider("GET", "/jobs/" + provider_id).get("job", {}).get("status")
+        if status == "done":
+            result = normalize_transcript(self.provider("GET", "/jobs/" + provider_id + "/transcript?format=json-v2"))
+            with self.lock:
+                self.db.execute("UPDATE jobs SET status='done',result=?,error=NULL WHERE id=?", (json.dumps(result, ensure_ascii=False), identifier))
+                self.db.commit()
+        elif status in ("rejected", "expired", "deleted"):
+            with self.lock:
+                self.db.execute("UPDATE jobs SET status='failed',error=? WHERE id=?", ("پردازش سرویس کامل نشد؛ فایل یا سهمیه حساب را بررسی کنید.", identifier))
+                self.db.commit()
+        with self.lock:
+            return self.public_job(self.db.execute("SELECT * FROM jobs WHERE id=?", (identifier,)).fetchone())
+
+
+def handler_for(service, allowed_origins):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "Ashvin"
+
+        def log_message(self, *args):
+            pass  # No tokens, audio, transcript text or request bodies in access logs.
+
+        def reply(self, status, value=None):
+            body = json.dumps(value, ensure_ascii=False).encode() if value is not None else b""
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            origin = self.headers.get("Origin", "")
+            if origin in allowed_origins:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Vary", "Origin")
+                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Audio-Filename, X-Request-ID")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def body(self, maximum):
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                raise ServiceError(400, "length", "اندازه درخواست معتبر نیست.")
+            if length <= 0 or length > maximum:
+                raise ServiceError(413, "body_size", "حجم درخواست بیش از حد مجاز است.")
+            data = self.rfile.read(length)
+            if len(data) != length:
+                raise ServiceError(400, "incomplete", "فایل کامل دریافت نشد.")
+            return data
+
+        def dispatch(self):
+            origin = self.headers.get("Origin", "")
+            if origin and origin not in allowed_origins:
+                raise ServiceError(403, "origin", "این مبدأ اجازه دسترسی ندارد.")
+            route = urlsplit(self.path).path.rstrip("/")
+            if self.command == "OPTIONS":
+                return self.reply(204)
+            if self.command == "GET" and route == "/status":
+                return self.reply(200, {"provider": "Speechmatics", "configured": bool(service.api_key()),
+                                        "maxUploadMB": 25, "authRequired": True, "retentionHours": 24})
+            service.authenticate(self.headers.get("Authorization", ""), self.client_address[0])
+            if self.command == "GET" and route == "/access":
+                return self.reply(200, {"authorized": True})
+            if self.command == "POST" and route == "/config":
+                try:
+                    data = json.loads(self.body(12000))
+                    key = data.get("apiKey") if isinstance(data, dict) else None
+                except ValueError:
+                    raise ServiceError(400, "json", "درخواست تنظیمات معتبر نیست.")
+                return self.reply(200, service.configure(key))
+            if self.command == "POST" and route == "/jobs":
+                if self.headers.get("Content-Type", "").split(";")[0] not in {
+                    "audio/webm", "audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3", "audio/mp4", "audio/x-m4a",
+                    "audio/ogg", "audio/flac", "audio/x-flac", "video/mp4", "video/webm", "application/octet-stream"}:
+                    raise ServiceError(415, "audio_type", "قالب فایل صوتی پشتیبانی نمی‌شود.")
+                audio = self.body(MAX_AUDIO)
+                return self.reply(202, service.submit(audio, self.headers.get("X-Audio-Filename", ""), self.headers.get("X-Request-ID", "")))
+            if self.command == "GET" and re.fullmatch(r"/jobs/[a-f0-9-]{36}", route):
+                return self.reply(200, service.poll(route.rsplit("/", 1)[-1]))
+            raise ServiceError(404, "not_found", "مسیر پیدا نشد.")
+
+        def handle_request(self):
+            self.connection.settimeout(150)
+            try:
+                self.dispatch()
+            except ServiceError as error:
+                self.reply(error.status, {"error": error.code, "message": error.message})
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                pass
+            except Exception:
+                self.reply(500, {"error": "server_error", "message": "خطای داخلی پردازش؛ کمی بعد دوباره تلاش کنید."})
+
+        do_GET = do_POST = do_OPTIONS = handle_request
+    return Handler
+
+
+if __name__ == "__main__":
+    access_hash = Path(os.environ.get("ASHVIN_ACCESS_HASH_FILE", "/etc/ashvin/access.sha256")).read_text().strip()
+    service = SpeechService(os.environ.get("ASHVIN_STATE_DIR", "/var/lib/ashvin"), access_hash)
+    origins = set(os.environ.get("ASHVIN_ORIGINS", "https://ashvin.atiekiaee.ir").split(","))
+    ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("ASHVIN_PORT", "8766"))), handler_for(service, origins)).serve_forever()

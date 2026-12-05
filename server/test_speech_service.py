@@ -1,0 +1,143 @@
+import hashlib
+import http.client
+import json
+import tempfile
+import threading
+import time
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from speech_service import SpeechService, ServiceError, handler_for, normalize_transcript
+
+TOKEN = 'test-only-access-code-not-a-real-secret'
+TRANSCRIPT = {"results": [
+    {"type": "word", "start_time": 0, "end_time": 0.3, "alternatives": [{"content": "سلام", "speaker": "S1"}]},
+    {"type": "punctuation", "alternatives": [{"content": "،", "speaker": "UU"}]},
+    {"type": "word", "start_time": 0.4, "end_time": 0.8, "alternatives": [{"content": "شروع", "speaker": "S1"}]},
+    {"type": "word", "start_time": 1, "end_time": 1.4, "alternatives": [{"content": "موافقم", "speaker": "S2"}]},
+    {"type": "word", "start_time": 2, "end_time": 2.3, "alternatives": [{"content": "بله", "speaker": "UU"}]},
+], "speakers": [{"speaker_identifiers": ["must-never-be-retained"]}]}
+
+
+class ServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.calls = []
+        def provider(method, path, body=None, content_type=None, key=None):
+            self.calls.append((method, path, body, content_type, key))
+            if path == '/jobs?limit=1':
+                return {"jobs": []}
+            if method == 'POST':
+                return {"id": "job-test-123"}
+            if '/transcript?' in path:
+                return TRANSCRIPT
+            return {"job": {"status": "done"}}
+        self.service = SpeechService(self.tmp.name, hashlib.sha256(TOKEN.encode()).hexdigest(), provider)
+
+    def tearDown(self):
+        self.service.db.close()
+        self.tmp.cleanup()
+
+    def configure(self):
+        self.service.configure('test-only-provider-key-123')
+
+    def test_diarization_text_punctuation_and_unknown_speaker(self):
+        result = normalize_transcript(TRANSCRIPT)
+        self.assertEqual(result['speakerCount'], 2)
+        self.assertTrue(result['unknownSpeech'])
+        self.assertEqual(result['segments'][0]['text'], 'سلام، شروع')
+        self.assertEqual(result['segments'][1]['speaker'], 'S2')
+        self.assertEqual(result['segments'][2]['speaker'], None)
+        self.assertNotIn('speaker_identifiers', json.dumps(result))
+
+    def test_empty_audio_result_does_not_invent_speakers(self):
+        self.assertEqual(normalize_transcript({"results": []})['speakerCount'], 0)
+
+    def test_key_not_returned_and_only_saved_after_validation(self):
+        result = self.service.configure('test-only-provider-key-123')
+        self.assertNotIn('key', json.dumps(result))
+        self.assertTrue(self.service.api_key())
+        self.service.provider = lambda *a, **k: (_ for _ in ()).throw(ServiceError(503, 'auth', 'invalid'))
+        with self.assertRaises(ServiceError):
+            self.service.configure('replacement-that-is-not-valid')
+        self.assertEqual(self.service.api_key(), 'test-only-provider-key-123')
+
+    def test_unconfigured_does_not_send_audio(self):
+        with self.assertRaises(ServiceError) as error:
+            self.service.submit(b'audio', 'file.webm', 'request-123')
+        self.assertEqual(error.exception.code, 'not_configured')
+        self.assertEqual(self.calls, [])
+
+    def test_submit_uses_farsi_and_anonymous_diarization_only(self):
+        self.configure()
+        self.service.submit(b'audio', 'meeting.webm', 'request-123')
+        payload = self.calls[-1][2].decode()
+        self.assertIn('"language": "fa"', payload)
+        self.assertIn('"diarization": "speaker"', payload)
+        self.assertNotIn('get_speakers', payload)
+        self.assertNotIn('speaker_identifiers', payload)
+        self.assertEqual(list(Path(self.tmp.name).glob('*.webm')), [])
+
+    def test_duplicate_request_does_not_rebill(self):
+        self.configure()
+        one = self.service.submit(b'audio', 'meeting.webm', 'request-123')
+        two = self.service.submit(b'audio', 'meeting.webm', 'request-123')
+        self.assertEqual(one['id'], two['id'])
+        self.assertEqual(sum(c[0] == 'POST' for c in self.calls), 1)
+
+    def test_complete_result_is_cached_without_repolling_provider(self):
+        self.configure()
+        job = self.service.submit(b'audio', 'meeting.webm', 'request-123')
+        self.service.db.execute('UPDATE jobs SET updated=?', (time.time() - 10,))
+        self.service.db.commit()
+        done = self.service.poll(job['id'])
+        self.assertEqual(done['status'], 'done')
+        self.assertEqual(done['result']['speakerCount'], 2)
+        calls = len(self.calls)
+        self.service.poll(job['id'])
+        self.assertEqual(len(self.calls), calls)
+
+    def test_parallel_job_is_rejected(self):
+        self.configure()
+        self.service.submit(b'audio', 'meeting.webm', 'request-123')
+        with self.assertRaises(ServiceError) as error:
+            self.service.submit(b'audio', 'meeting.webm', 'request-456')
+        self.assertEqual(error.exception.code, 'busy')
+
+    def test_results_expire_after_one_day(self):
+        self.configure()
+        job = self.service.submit(b'audio', 'meeting.webm', 'request-123')
+        self.service.db.execute('UPDATE jobs SET created=?', (time.time() - 86401,))
+        self.service.db.commit()
+        with self.assertRaises(ServiceError) as error:
+            self.service.poll(job['id'])
+        self.assertEqual(error.exception.status, 404)
+
+    def test_http_access_origin_and_no_public_secret(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), handler_for(self.service, {'https://ashvin.atiekiaee.ir'}))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            def get(path, headers=None):
+                conn = http.client.HTTPConnection('127.0.0.1', server.server_port)
+                conn.request('GET', path, headers=headers or {})
+                response = conn.getresponse()
+                data = json.loads(response.read())
+                result = response.status, data, response.getheader('Access-Control-Allow-Origin')
+                conn.close()
+                return result
+            status, data, origin = get('/status', {'Origin': 'https://ashvin.atiekiaee.ir'})
+            self.assertEqual(status, 200)
+            self.assertFalse(data['configured'])
+            self.assertEqual(origin, 'https://ashvin.atiekiaee.ir')
+            self.assertEqual(get('/access')[0], 401)
+            self.assertEqual(get('/access', {'Authorization': 'Bearer '+TOKEN})[0], 200)
+            self.assertEqual(get('/status', {'Origin': 'https://untrusted.example'})[0], 403)
+            self.assertNotIn(TOKEN, json.dumps(data))
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+if __name__ == '__main__':
+    unittest.main()
