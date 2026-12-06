@@ -279,7 +279,8 @@ def handler_for(service, allowed_origins):
                                         "maxUploadMB": 25, "authRequired": True, "retentionHours": 24})
             service.authenticate(self.headers.get("Authorization", ""), self.client_address[0])
             if self.command == "GET" and route == "/access":
-                return self.reply(200, {"authorized": True})
+                # This deployment has one owner credential, never a public/user grant.
+                return self.reply(200, {"authorized": True, "role": "admin"})
             if self.command == "POST" and route == "/config":
                 try:
                     data = json.loads(self.body(12000))

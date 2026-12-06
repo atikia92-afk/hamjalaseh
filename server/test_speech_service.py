@@ -132,8 +132,28 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(origin, 'https://ashvin.atiekiaee.ir')
             self.assertEqual(get('/access')[0], 401)
             self.assertEqual(get('/access', {'Authorization': 'Bearer '+TOKEN})[0], 200)
+            self.assertEqual(get('/access', {'Authorization': 'Bearer '+TOKEN})[1]['role'], 'admin')
             self.assertEqual(get('/status', {'Origin': 'https://untrusted.example'})[0], 403)
             self.assertNotIn(TOKEN, json.dumps(data))
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_configuration_requires_private_owner_credential(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), handler_for(self.service, set()))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            for token, expected in [('', 401), ('invalid-owner-code', 401), (TOKEN, 200)]:
+                conn = http.client.HTTPConnection('127.0.0.1', server.server_port)
+                body = json.dumps({'apiKey': 'test-only-provider-key-123'})
+                conn.request('POST', '/config', body=body, headers={
+                    'Content-Type': 'application/json', 'Authorization': 'Bearer '+token})
+                response = conn.getresponse()
+                result = json.loads(response.read())
+                self.assertEqual(response.status, expected)
+                self.assertNotIn('test-only-provider-key-123', json.dumps(result))
+                conn.close()
+            self.assertEqual(len(self.calls), 1, 'unauthorized attempts must never reach the provider')
         finally:
             server.shutdown()
             server.server_close()
