@@ -12,5 +12,11 @@ const click=action=>listeners.click({target:{closest:()=>({dataset:{minutes:acti
  await click('actions');await click('actions');assert.equal(sandbox.state.decisions.length,1);assert.equal(sandbox.state.decisions[0].due,'');assert.equal(sandbox.state.decisions[0].owner,'p1');
  m.status='closed';const count=saved;await click('actions');await click('apply');assert.equal(saved,count,'closed meeting cannot mutate');
  m.recordings[0].processing.id='job2';sandbox.minutesPanel(m);assert.equal(m.minutesDraft,undefined,'a different file must not reuse an old report');
+ m.status='draft';sandbox.speechStatus={minutesConfigured:false};
+ assert.ok(sandbox.minutesOpenButton(m).includes('مشاهده و تهیه صورت‌جلسه'));
+ assert.ok(sandbox.minutesPanelContent(m).includes('تولید خودکار هنوز فعال نیست'));
+ const previousCalls=calls;await click('generate');assert.equal(calls,previousCalls,'unconfigured generation must not make a POST request');
+ sandbox.speechRequest=async path=>{if(path==='/status')return {minutesConfigured:true};const error=new Error('missing');error.code='minutes_missing';throw error;};
+ await sandbox.loadMinutes(m,false,true);assert.ok(sandbox.minutesPanelContent(m).includes('تولید صورت‌جلسه از متن'));assert.equal(sandbox.minutesGenerationReady(),true);
  console.log('PASS: authenticated report loading, escaped content, confirmed names, preserved notes, idempotent actions, absent deadlines, closed guard and correct source file.');
 })().catch(e=>{console.error(e);process.exitCode=1});

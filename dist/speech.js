@@ -192,7 +192,7 @@ document.addEventListener('submit',async event=>{
       const record={id:uid(),date:new Date().toISOString(),seconds:0,ext,uploaded:true};await dbPut(record.id,file);m.recordings.push(record);save();$('#dialog').close();render();toast('فایل در مرورگر ذخیره شد. برای پردازش، تحلیل فارسی را بزنید.');
     }else if(form.id==='speechImportForm'){
       const m=meeting(form.dataset.meeting),r=m?.recordings.find(x=>x.id===form.dataset.record);if(!r||m.status==='closed')throw new Error('جلسه قابل ویرایش نیست.');
-      applySpeakerReview(m,r,data);$('#dialog').close();tab='transcript';render();toast('گفت‌وگوها و نام گوینده‌ها ذخیره شدند.');
+      applySpeakerReview(m,r,data);$('#dialog').close();tab='minutes';render();toast('نام گوینده‌ها ذخیره شد. بخش صورت‌جلسه باز شد.');
     }else if(form.id==='meetingPersonForm'){
       const m=meeting(form.dataset.meeting);if(!m||m.status==='closed')throw new Error('جلسه قابل ویرایش نیست.');
       const p=createMeetingPerson(String(data.get('name')||''),String(data.get('role')||''));
