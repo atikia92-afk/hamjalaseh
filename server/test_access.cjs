@@ -31,5 +31,22 @@ function app(legacy='',authorized=false){
  assert.equal(await denied.run('ensureSpeechAccess()'),false);
  const offline=app();offline.context.fetch=async()=>{throw Error('offline')};assert.equal(await offline.run('ensureSpeechAccess()'),false);
  assert.match(offline.nodes.speechReadiness.textContent,/ارتباط/);
+ const large=app();large.context.file=Object.assign(new large.context.File(),{name:'full-meeting.mp3',size:512*1024*1024});
+ assert.equal(large.run('validateMeetingAudio(file)'),'mp3','large files must not be rejected by the former 25 MiB cap');
+ large.context.file.size=0;assert.throws(()=>large.run('validateMeetingAudio(file)'));
+ let request;
+ large.context.XMLHttpRequest=class{
+   constructor(){request=this;this.headers={};this.upload={};}
+   open(method,url){this.method=method;this.url=url;}
+   setRequestHeader(key,value){this.headers[key]=value;}
+   send(blob){this.sent=blob;this.upload.onprogress({lengthComputable:true,loaded:50,total:100});this.status=202;this.responseText='{"id":"test-job","status":"processing"}';this.onload();}
+ };
+ large.context.file.size=512*1024*1024;
+ large.context.progress=[];
+ const result=await large.run("uploadSpeechAudio(file,'meeting.mp3','idempotent-request',percent=>progress.push(percent))");
+ assert.equal(result.status,'processing');assert.equal(request.sent,large.context.file,'file must be sent directly without creating a full memory copy');
+ assert.equal(request.withCredentials,true);assert.equal(request.timeout,3600000);assert.equal(request.headers['X-Request-ID'],'idempotent-request');
+ assert.equal(request.headers.Authorization,undefined);assert.equal(large.context.progress[0],50);
  console.log('PASS: no credential UI, protected sessions, one-time legacy exchange, cookie restoration, unauthorized and offline states.');
+ console.log('PASS: 512 MiB file validation, direct blob upload, progress, extended timeout and request ID.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

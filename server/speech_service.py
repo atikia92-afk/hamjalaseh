@@ -2,6 +2,7 @@
 """Single-workspace Speechmatics proxy. No speaker recognition or voiceprints."""
 import hashlib
 import hmac
+import io
 import json
 import math
 import os
@@ -18,7 +19,7 @@ from http.cookies import SimpleCookie, CookieError
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
-MAX_AUDIO = 25 * 1024 * 1024
+UPLOAD_CHUNK = 256 * 1024
 PROVIDER_URL = "https://eu1.asr.api.speechmatics.com/v2"
 EXTENSIONS = {"webm", "wav", "mp3", "m4a", "mp4", "ogg", "flac", "mpeg", "mpga"}
 JOB_ID = re.compile(r"[a-zA-Z0-9_-]{5,100}\Z")
@@ -30,6 +31,32 @@ class ServiceError(Exception):
     def __init__(self, status, code, message):
         super().__init__(message)
         self.status, self.code, self.message = status, code, message
+
+
+class AudioSource:
+    """A length-delimited incoming audio stream; never read it into one buffer."""
+    def __init__(self, stream, length):
+        self.stream, self.length = stream, length
+
+    def chunks(self):
+        remaining = self.length
+        while remaining:
+            chunk = self.stream.read(min(UPLOAD_CHUNK, remaining))
+            if not chunk:
+                raise ServiceError(400, 'incomplete', 'فایل کامل دریافت نشد؛ دوباره ارسال کنید.')
+            remaining -= len(chunk)
+            yield chunk
+
+
+class MultipartAudio:
+    def __init__(self, prefix, audio, suffix):
+        self.prefix, self.audio, self.suffix = prefix, audio, suffix
+        self.length = len(prefix) + audio.length + len(suffix)
+
+    def __iter__(self):
+        yield self.prefix
+        yield from self.audio.chunks()
+        yield self.suffix
 
 
 def normalize_transcript(data):
@@ -146,9 +173,11 @@ class SpeechService:
         headers = {"Authorization": "Bearer " + (key or self.api_key()), "Accept": "application/json"}
         if content_type:
             headers["Content-Type"] = content_type
+        if isinstance(body, MultipartAudio):
+            headers['Content-Length'] = str(body.length)
         request = urllib.request.Request(PROVIDER_URL + path, data=body, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=120) as response:
+            with urllib.request.urlopen(request, timeout=3600 if isinstance(body, MultipartAudio) else 120) as response:
                 raw = response.read(10 * 1024 * 1024 + 1)
                 if len(raw) > 10 * 1024 * 1024:
                     raise ServiceError(502, "output_large", "پاسخ سرویس بیش از حد بزرگ است.")
@@ -158,6 +187,8 @@ class SpeechService:
                 raise ServiceError(503, "provider_auth", "کلید یا دسترسی حساب Speechmatics را بررسی کنید.") from None
             if error.code == 429:
                 raise ServiceError(429, "provider_limit", "سهمیه یا ظرفیت سرویس پر است؛ کمی بعد تلاش کنید.") from None
+            if error.code == 413:
+                raise ServiceError(413, 'provider_file_size', 'سرویس پردازش حجم فایل را نپذیرفت؛ برای ارسال مستقیم، فایل باید کمتر از ۱ گیگابایت باشد.') from None
             raise ServiceError(502, "provider_error", "سرویس پردازش درخواست را نپذیرفت؛ فایل و حساب سرویس را بررسی کنید.") from None
         except (OSError, urllib.error.URLError, TimeoutError, ValueError):
             raise ServiceError(502, "provider_unavailable", "ارتباط با سرویس پردازش برقرار نشد.") from None
@@ -191,8 +222,9 @@ class SpeechService:
         if not isinstance(request_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{8,100}", request_id):
             raise ServiceError(400, "request_id", "شناسه درخواست معتبر نیست.")
         extension = filename.lower().rsplit(".", 1)[-1]
-        if extension not in EXTENSIONS or not audio or len(audio) > MAX_AUDIO:
-            raise ServiceError(400, "invalid_audio", "فایل صوتی معتبر و حداکثر ۲۵ مگابایت انتخاب کنید.")
+        source = audio if isinstance(audio, AudioSource) else AudioSource(io.BytesIO(audio), len(audio))
+        if extension not in EXTENSIONS or source.length <= 0:
+            raise ServiceError(400, "invalid_audio", "یک فایل صوتی معتبر و غیرخالی انتخاب کنید.")
         with self.lock:
             self.cleanup()
             existing = self.db.execute("SELECT * FROM jobs WHERE request_id=?", (request_id,)).fetchone()
@@ -214,9 +246,10 @@ class SpeechService:
         config = {"type": "transcription", "transcription_config": {
             "language": "fa", "operating_point": "enhanced", "diarization": "speaker"}}
         # Never request get_speakers, speaker identifiers, enrollment, or recognition.
-        payload = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n".encode()
+        prefix = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n".encode()
                    + json.dumps(config).encode() + f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"data_file\"; filename=\"meeting.{extension}\"\r\nContent-Type: application/octet-stream\r\n\r\n".encode()
-                   + audio + f"\r\n--{boundary}--\r\n".encode())
+                   )
+        payload = MultipartAudio(prefix, source, f"\r\n--{boundary}--\r\n".encode())
         try:
             result = self.provider("POST", "/jobs", payload, "multipart/form-data; boundary=" + boundary)
             provider_id = result.get("id", "")
@@ -297,6 +330,15 @@ def handler_for(service, allowed_origins):
                 raise ServiceError(400, "incomplete", "فایل کامل دریافت نشد.")
             return data
 
+        def audio_body(self):
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+            except ValueError:
+                raise ServiceError(400, 'length', 'اندازه درخواست معتبر نیست.')
+            if length <= 0:
+                raise ServiceError(400, 'empty_audio', 'یک فایل صوتی غیرخالی انتخاب کنید.')
+            return AudioSource(self.rfile, length)
+
         def dispatch(self):
             origin = self.headers.get("Origin", "")
             route = urlsplit(self.path).path.rstrip("/")
@@ -306,7 +348,7 @@ def handler_for(service, allowed_origins):
                 return self.reply(204)
             if self.command == "GET" and route == "/status":
                 return self.reply(200, {"provider": "Speechmatics", "configured": bool(service.api_key()),
-                                        "maxUploadMB": 25, "authRequired": True, "retentionHours": 24})
+                                        "maxUploadMB": None, "authRequired": True, "retentionHours": 24})
             if self.command == 'GET' and route == '/connect':
                 body = ('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8">'
                         '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -357,14 +399,14 @@ def handler_for(service, allowed_origins):
                     "audio/webm", "audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3", "audio/mp4", "audio/x-m4a",
                     "audio/ogg", "audio/flac", "audio/x-flac", "video/mp4", "video/webm", "application/octet-stream"}:
                     raise ServiceError(415, "audio_type", "قالب فایل صوتی پشتیبانی نمی‌شود.")
-                audio = self.body(MAX_AUDIO)
+                audio = self.audio_body()
                 return self.reply(202, service.submit(audio, self.headers.get("X-Audio-Filename", ""), self.headers.get("X-Request-ID", "")))
             if self.command == "GET" and re.fullmatch(r"/jobs/[a-f0-9-]{36}", route):
                 return self.reply(200, service.poll(route.rsplit("/", 1)[-1]))
             raise ServiceError(404, "not_found", "مسیر پیدا نشد.")
 
         def handle_request(self):
-            self.connection.settimeout(150)
+            self.connection.settimeout(300)  # Idle timeout, not a total upload-duration limit.
             try:
                 self.dispatch()
             except ServiceError as error:

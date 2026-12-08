@@ -1,13 +1,16 @@
 import hashlib
 import http.client
+import io
 import json
 import tempfile
 import threading
 import time
+import tracemalloc
 import unittest
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from speech_service import SpeechService, ServiceError, handler_for, normalize_transcript, SESSION_COOKIE
+from unittest.mock import patch
+from speech_service import AudioSource, MultipartAudio, SpeechService, ServiceError, handler_for, normalize_transcript, SESSION_COOKIE
 
 TOKEN = 'test-only-access-code-not-a-real-secret'
 TRANSCRIPT = {"results": [
@@ -24,6 +27,8 @@ class ServiceTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.calls = []
         def provider(method, path, body=None, content_type=None, key=None):
+            if isinstance(body, MultipartAudio):
+                body = b''.join(body)  # Only the small in-memory test provider buffers its fixture.
             self.calls.append((method, path, body, content_type, key))
             if path == '/jobs?limit=1':
                 return {"jobs": []}
@@ -213,6 +218,71 @@ class ServiceTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+    def test_incomplete_upload_is_not_accepted(self):
+        self.configure()
+        with self.assertRaises(ServiceError) as error:
+            self.service.submit(AudioSource(io.BytesIO(b'short'), 100), 'meeting.wav', 'incomplete-test-123')
+        self.assertEqual(error.exception.code, 'incomplete')
+        self.assertEqual(self.service.db.execute('SELECT status FROM jobs').fetchone()[0], 'failed')
+
+    def test_32_mib_streams_through_http_and_provider_without_buffering(self):
+        self.configure()
+        self.service.provider = self.service.provider_request
+        size = 32 * 1024 * 1024
+        received = {}
+        class Provider(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+            def do_POST(self):
+                remaining = int(self.headers['Content-Length'])
+                received['length'] = remaining
+                received['transfer_encoding'] = self.headers.get('Transfer-Encoding')
+                received['prefix'] = self.rfile.read(min(1024, remaining))
+                remaining -= len(received['prefix'])
+                while remaining:
+                    chunk = self.rfile.read(min(64 * 1024, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                received['remaining'] = remaining
+                result = b'{"id":"large-stream-test-job"}'
+                self.send_response(201)
+                self.send_header('Content-Length', str(len(result)))
+                self.end_headers()
+                self.wfile.write(result)
+        provider = ThreadingHTTPServer(('127.0.0.1', 0), Provider)
+        server = ThreadingHTTPServer(('127.0.0.1', 0), handler_for(self.service, set()))
+        for item in (provider, server):
+            threading.Thread(target=item.serve_forever, daemon=True).start()
+        try:
+            with patch('speech_service.PROVIDER_URL', 'http://127.0.0.1:'+str(provider.server_port)):
+                conn = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=30)
+                chunk = b'a' * (64 * 1024)
+                tracemalloc.start()
+                conn.request('POST', '/jobs', body=(chunk for _ in range(size//len(chunk))), headers={
+                    'Authorization':'Bearer '+TOKEN, 'Content-Type':'audio/wav', 'Content-Length':str(size),
+                    'X-Audio-Filename':'large.wav', 'X-Request-ID':'large-stream-request-123'})
+                response = conn.getresponse()
+                result = json.loads(response.read())
+                _, peak = tracemalloc.get_traced_memory()
+                tracemalloc.stop()
+                conn.close()
+                self.assertEqual(response.status, 202)
+                self.assertEqual(result['status'], 'processing')
+                self.assertGreater(received['length'], size)
+                self.assertEqual(received['remaining'], 0)
+                self.assertIsNone(received['transfer_encoding'], 'stream must have an exact Content-Length')
+                self.assertIn(b'"language": "fa"', received['prefix'])
+                self.assertLess(peak, 8*1024*1024, 'upload must not accumulate the 32 MiB body in memory')
+                self.assertEqual(list(Path(self.tmp.name).glob('*.wav')), [])
+        finally:
+            if tracemalloc.is_tracing():
+                tracemalloc.stop()
+            for item in (server, provider):
+                item.shutdown()
+                item.server_close()
 
 
 if __name__ == '__main__':

@@ -13,6 +13,25 @@ async function speechRequest(path,options={}){
   }
   return data;
 }
+function uploadSpeechAudio(blob,filename,requestId,onProgress){
+  return new Promise((resolve,reject)=>{
+    const request=new XMLHttpRequest();
+    request.open('POST',SPEECH_API+'/jobs');request.withCredentials=true;request.timeout=3600000;
+    request.setRequestHeader('Content-Type',blob.type||'application/octet-stream');
+    request.setRequestHeader('X-Audio-Filename',filename);request.setRequestHeader('X-Request-ID',requestId);
+    request.upload.onprogress=event=>{if(event.lengthComputable)onProgress(Math.round(event.loaded/event.total*100));};
+    request.onload=()=>{
+      let data;try{data=JSON.parse(request.responseText);}catch{reject(new Error('پاسخ سرور معتبر نیست؛ با بررسی وضعیت دوباره تلاش کنید.'));return;}
+      if(request.status>=200&&request.status<300){resolve(data);return;}
+      if(request.status===401){speechAccessState='missing';updateSpeechReadiness();}
+      const error=new Error(request.status===401?'دسترسی آزمایش در این مرورگر فعال نیست.':data.message||'ارسال فایل کامل نشد.');error.code=data.error;reject(error);
+    };
+    request.onerror=()=>reject(new Error('ارتباط هنگام ارسال فایل قطع شد؛ بررسی وضعیت را بزنید.'));
+    request.ontimeout=()=>reject(new Error('زمان ارسال فایل تمام شد؛ اتصال اینترنت را بررسی و دوباره تلاش کنید.'));
+    request.onabort=()=>reject(new Error('ارسال فایل متوقف شد.'));
+    request.send(blob);
+  });
+}
 async function ensureSpeechAccess(){
   if(speechAccessState==='ready')return true;
   if(speechAccessPromise)return speechAccessPromise;
@@ -40,10 +59,10 @@ function speechReadiness(){
 }
 function updateSpeechReadiness(){const node=document.getElementById('speechReadiness');if(node)node.textContent=speechReadiness();}
 function realMeetingUploadPage(){
-  return `${heading('آزمایش با جلسه واقعی','فایل جلسه را بارگذاری کنید، متن فارسی را بگیرید و نام گوینده‌ها را تأیید کنید.')}<div class="info-strip"><span id="speechReadiness" role="status">${esc(speechReadiness())}</span><button class="text-button" data-speech="refresh">بررسی دوباره</button></div><section class="panel real-upload"><h2>فایل جلسه</h2><p class="faint spacer">برای این فایل یک جلسه تازه و بدون محتوای نمونه ساخته می‌شود. فایل اصلی و نتیجه در همین مرورگر قابل مرور می‌مانند.</p><form id="realMeetingUploadForm" class="spacer"><label class="field">عنوان جلسه<input name="title" maxlength="140" placeholder="مثلاً: جلسه هفتگی تیم"></label><label class="field">فایل صوتی · حداکثر ۲۵ مگابایت<input type="file" name="audio" accept="audio/*,.webm,.mp4,.m4a,.mp3,.wav,.ogg,.flac" required></label><p class="faint">قالب‌های MP3، M4A، WAV، WEBM، OGG، FLAC و MP4 پذیرفته می‌شوند. برای شروع، بخشی کوتاه و واضح از جلسه مناسب است.</p><label class="checkbox-label spacer"><input type="checkbox" name="consent" required>حاضران با ارسال این صدا به Speechmatics برای تبدیل گفتار به متن و تفکیک گوینده‌ها موافق‌اند.</label><p class="faint">مصرف از سهمیه سرویس است. سرور اشوین فایل خام را نگه نمی‌دارد؛ نتیجه حداکثر ۲۴ ساعت روی سرور برای دریافت می‌ماند. نگهداری در Speechmatics تابع شرایط آن سرویس است.</p><div class="form-actions"><button class="primary" type="submit">بارگذاری و شروع تحلیل</button></div><p id="speechUploadMessage" class="setup-message" role="status"></p></form></section><p class="faint spacer">خروجی این تست متن فارسی، زمان‌ها و برچسب گوینده‌هاست. تولید خودکار صورت‌جلسه و مصوبات هنوز فعال نیست.</p>`;
+  return `${heading('آزمایش با جلسه واقعی','فایل جلسه را بارگذاری کنید، متن فارسی را بگیرید و نام گوینده‌ها را تأیید کنید.')}<div class="info-strip"><span id="speechReadiness" role="status">${esc(speechReadiness())}</span><button class="text-button" data-speech="refresh">بررسی دوباره</button></div><section class="panel real-upload"><h2>فایل جلسه</h2><p class="faint spacer">برای این فایل یک جلسه تازه و بدون محتوای نمونه ساخته می‌شود. فایل اصلی و نتیجه در همین مرورگر قابل مرور می‌مانند.</p><form id="realMeetingUploadForm" class="spacer"><label class="field">عنوان جلسه<input name="title" maxlength="140" placeholder="مثلاً: جلسه هفتگی تیم"></label><label class="field">فایل صوتی جلسه<input type="file" name="audio" accept="audio/*,.webm,.mp4,.m4a,.mp3,.wav,.ogg,.flac" required></label><p class="faint">قالب‌های MP3، M4A، WAV، WEBM، OGG، FLAC و MP4 پذیرفته می‌شوند. سقف داخلی حجم برای تست برداشته شده است. ارسال مستقیم به سرویس پردازش برای فایل‌های کمتر از ۱ گیگابایت است.</p><label class="checkbox-label spacer"><input type="checkbox" name="consent" required>حاضران با ارسال این صدا به Speechmatics برای تبدیل گفتار به متن و تفکیک گوینده‌ها موافق‌اند.</label><p class="faint">مصرف از سهمیه سرویس است. سرور اشوین فایل خام را نگه نمی‌دارد؛ نتیجه حداکثر ۲۴ ساعت روی سرور برای دریافت می‌ماند. نگهداری در Speechmatics تابع شرایط آن سرویس است.</p><div class="form-actions"><button class="primary" type="submit">بارگذاری و شروع تحلیل</button></div><p id="speechUploadMessage" class="setup-message" role="status"></p></form></section><p class="faint spacer">خروجی این تست متن فارسی، زمان‌ها و برچسب گوینده‌هاست. تولید خودکار صورت‌جلسه و مصوبات هنوز فعال نیست.</p>`;
 }
 function validateMeetingAudio(file){
-  if(!(file instanceof File)||!file.size||file.size>25*1024*1024)throw new Error('فایل صوتی معتبر و حداکثر ۲۵ مگابایت انتخاب کنید.');
+  if(!(file instanceof File)||!file.size)throw new Error('یک فایل صوتی معتبر و غیرخالی انتخاب کنید.');
   const ext=file.name.split('.').pop().toLowerCase();if(!['webm','mp3','wav','m4a','mp4','ogg','flac','mpeg','mpga'].includes(ext))throw new Error('قالب فایل پشتیبانی نمی‌شود.');return ext;
 }
 async function createRealMeeting(file,title,consent){
@@ -61,12 +80,12 @@ async function createRealMeeting(file,title,consent){
 function processingBanner(m){
   const detected=(m.transcript||[]).filter(t=>t.sourceJobId);
   const groups=new Set(detected.filter(t=>t.anonymousSpeaker).map(t=>t.sourceJobId+':'+t.anonymousSpeaker));
-  return `<div class="processing-banner"><div><strong>تبدیل صدای فارسی و تفکیک گوینده‌ها</strong><p>پس از ضبط، فایل را برای تحلیل بفرستید و متن و نام گوینده‌ها را بازبینی کنید.${groups.size?' '+fa(groups.size)+' برچسب گوینده از فایل‌های پردازش‌شده ثبت شده است.':''}</p></div><span class="faint">فایل تا ۲۵ مگابایت</span></div>`;
+  return `<div class="processing-banner"><div><strong>تبدیل صدای فارسی و تفکیک گوینده‌ها</strong><p>پس از ضبط، فایل را برای تحلیل بفرستید و متن و نام گوینده‌ها را بازبینی کنید.${groups.size?' '+fa(groups.size)+' برچسب گوینده از فایل‌های پردازش‌شده ثبت شده است.':''}</p></div><span class="faint">ارسال جریانی فایل</span></div>`;
 }
 function speechRecordControls(m,r){
   const job=r.processing;
   const status=job?.status;
-  const messages={submitting:'در حال ارسال…',processing:'در حال تبدیل و تفکیک گوینده‌ها…',done:'تحلیل آماده بازبینی است.',failed:job?.error||'پردازش کامل نشد.'};
+  const messages={submitting:Number.isFinite(job?.uploadProgress)?job.uploadProgress===100?'فایل ارسال شد؛ در انتظار پذیرش پردازش…':'در حال ارسال فایل · '+fa(job.uploadProgress)+'٪':'در حال ارسال…',processing:'در حال تبدیل و تفکیک گوینده‌ها…',done:'تحلیل آماده بازبینی است.',failed:job?.error||'پردازش کامل نشد.'};
   const imported=r.importedJobId&&r.importedJobId===job?.id;
   return `<div class="speech-record-controls"><span class="faint" role="status">${esc(imported?'متن این فایل به جلسه اضافه شده است.':messages[status]||'متن این فایل هنوز پردازش نشده است.')}</span>${m.status==='closed'?'<span class="faint">برای افزودن متن، صورت‌جلسه را بازگشایی کنید.</span>':imported?'':status==='done'?`<button class="primary small" data-speech="review" data-meeting="${m.id}" data-record="${r.id}">بازبینی و افزودن متن</button>`:status==='processing'||status==='submitting'?`<button class="secondary small" data-speech="resume" data-meeting="${m.id}" data-record="${r.id}">بررسی وضعیت</button>`:`<button class="secondary small" data-speech="analyze" data-meeting="${m.id}" data-record="${r.id}">${icon('mic')} تحلیل فارسی</button>`}</div>`;
 }
@@ -87,8 +106,7 @@ async function submitSpeech(m,r){
   const requestId=r.processing?.requestId||uid();r.processing={requestId,status:'submitting'};save();refreshAudioIfVisible(m);
   try{
     const blob=await dbGet(r.id);if(!blob)throw new Error('فایل صوتی در این مرورگر موجود نیست.');
-    if(blob.size>25*1024*1024)throw new Error('حجم فایل باید حداکثر ۲۵ مگابایت باشد.');
-    const data=await speechRequest('/jobs',{method:'POST',headers:{'Content-Type':blob.type||'application/octet-stream','X-Audio-Filename':'meeting.'+r.ext,'X-Request-ID':requestId},body:blob});
+    const data=await uploadSpeechAudio(blob,'meeting.'+r.ext,requestId,percent=>{if(r.processing.uploadProgress!==percent){r.processing.uploadProgress=percent;refreshAudioIfVisible(m);}});
     r.processing={...data,requestId};save();refreshAudioIfVisible(m);pollSpeech(m,r);
   }catch(error){
     // Keep the request ID on uncertain network failures to avoid paying twice.
@@ -120,7 +138,7 @@ function reviewSpeech(m,r){
 function formatSpeechTime(seconds){const value=Math.max(0,Math.floor(seconds));return String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0');}
 function showMeetingUpload(m){
   if(m.status==='closed')return;
-  modal('افزودن فایل صوتی جلسه',`<p>فایل را از دستگاه انتخاب کنید. ابتدا فقط در همین مرورگر ذخیره می‌شود؛ ارسال برای تحلیل به تأیید جداگانه نیاز دارد.</p><form id="meetingAudioForm" data-meeting="${m.id}"><label class="field">فایل صوتی · حداکثر ۲۵ مگابایت<input type="file" name="audio" accept="audio/*,.webm,.mp4,.m4a,.mp3,.wav,.ogg,.flac" required></label>${formActions('افزودن فایل')}</form>`);
+  modal('افزودن فایل صوتی جلسه',`<p>فایل را از دستگاه انتخاب کنید. ابتدا فقط در همین مرورگر ذخیره می‌شود؛ ارسال برای تحلیل به تأیید جداگانه نیاز دارد.</p><form id="meetingAudioForm" data-meeting="${m.id}"><label class="field">فایل صوتی جلسه<input type="file" name="audio" accept="audio/*,.webm,.mp4,.m4a,.mp3,.wav,.ogg,.flac" required></label>${formActions('افزودن فایل')}</form>`);
 }
 document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-speech]');if(!button)return;
@@ -141,7 +159,7 @@ document.addEventListener('submit',async event=>{
       const m=meeting(form.dataset.meeting),r=m?.recordings.find(x=>x.id===form.dataset.record);$('#dialog').close();if(r)await submitSpeech(m,r);
     }else if(form.id==='meetingAudioForm'){
       const m=meeting(form.dataset.meeting);if(!m||m.status==='closed')throw new Error('جلسه قابل ویرایش نیست.');
-      const file=data.get('audio');if(!(file instanceof File)||!file.size||file.size>25*1024*1024)throw new Error('فایل معتبر و حداکثر ۲۵ مگابایت انتخاب کنید.');
+      const file=data.get('audio');if(!(file instanceof File)||!file.size)throw new Error('یک فایل صوتی معتبر و غیرخالی انتخاب کنید.');
       const ext=file.name.split('.').pop().toLowerCase();if(!['webm','mp3','wav','m4a','mp4','ogg','flac','mpeg','mpga'].includes(ext))throw new Error('قالب فایل پشتیبانی نمی‌شود.');
       const record={id:uid(),date:new Date().toISOString(),seconds:0,ext,uploaded:true};await dbPut(record.id,file);m.recordings.push(record);save();$('#dialog').close();render();toast('فایل در مرورگر ذخیره شد. برای پردازش، تحلیل فارسی را بزنید.');
     }else if(form.id==='speechImportForm'){
