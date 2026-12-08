@@ -11,7 +11,12 @@ const form={id:'speechImportForm',dataset:{meeting:'m1',record:'r1'},querySelect
 (async()=>{
  await listeners.submit({target:form,preventDefault:()=>{}});
  assert.equal(meeting.transcript.length,3);assert.equal(meeting.minutes,'یادداشت قبلی');assert.equal(meeting.transcript[1].speaker,'p1');assert.equal(meeting.transcript[2].speaker,null);assert.equal(meeting.transcript[1].sourceJobId,'job1');assert.equal(meeting.transcript[1].time,'00:02');assert.deepEqual(meeting.people,['p1']);assert.equal(record.importedJobId,'job1');assert.equal(saved,1);
- await listeners.submit({target:form,preventDefault:()=>{}});assert.equal(meeting.transcript.length,3);assert.ok(messages.some(s=>s.includes('قبلاً')));
+ await listeners.submit({target:form,preventDefault:()=>{}});assert.equal(meeting.transcript.length,3);
+ const data=values=>({get:key=>values[key]||''});
+ sandbox.applySpeakerReview(meeting,record,data({'speaker:S1':'__new__','new-name:S1':'  علي   كيايي ','speaker:S2':'p1'}));
+ assert.equal(meeting.transcript.length,3);assert.equal(people.length,2);assert.equal(people[1].name,'علی کیایی');assert.equal(meeting.transcript[1].speaker,people[1].id);assert.equal(meeting.transcript[2].speaker,'p1');
+ sandbox.applySpeakerReview(meeting,record,data({'speaker:S1':'__new__','new-name:S1':'علی کیایی','speaker:S2':'p1'}));assert.equal(people.length,2,'normalized names reuse existing person');
+ assert.throws(()=>sandbox.applySpeakerReview(meeting,record,data({'speaker:S1':'__new__','new-name:S1':'نام تازه','speaker:S2':'__new__','new-name:S2':'x'.repeat(81)})));assert.equal(people.length,2,'validate all names before any mutation');
  record.importedJobId=null;meeting.status='closed';await listeners.submit({target:form,preventDefault:()=>{}});assert.equal(meeting.transcript.length,3);
- console.log('PASS: transcript append, manual name mapping, unknown speaker, timestamps, preserved minutes, duplicate import guard and closed-meeting guard.');
+ console.log('PASS: transcript append, speaker correction without duplicates, new people, Persian name normalization, atomic validation, preserved notes and closed-meeting guard.');
 })().catch(e=>{console.error(e);process.exitCode=1});

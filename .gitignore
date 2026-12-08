@@ -16,4 +16,6 @@ __pycache__/
 *.sqlite3
 *.sqlite3-*
 provider.json
+text-provider.json
+text-provider.json.new
 .private/

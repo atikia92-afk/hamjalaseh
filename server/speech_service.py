@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie, CookieError
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
+from minutes_service import configured as minutes_configured, generate_report, source_digest, validate_report, MinutesError
 
 UPLOAD_CHUNK = 256 * 1024
 PROVIDER_URL = "https://eu1.asr.api.speechmatics.com/v2"
@@ -115,6 +116,7 @@ class SpeechService:
             raise ValueError("A SHA-256 access-code hash is required")
         self.lock = threading.RLock()
         self.submit_lock = threading.Lock()
+        self.minutes_lock = threading.Lock()
         self.provider = provider or self.provider_request
         self.daily_limit = daily_limit
         self.failures = {}
@@ -124,6 +126,7 @@ class SpeechService:
             id TEXT PRIMARY KEY, request_id TEXT UNIQUE, created REAL, updated REAL,
             status TEXT, provider_id TEXT, result TEXT, error TEXT)""")
         self.db.execute("CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, expires REAL)")
+        self.db.execute('CREATE TABLE IF NOT EXISTS minutes_reports (job_id TEXT PRIMARY KEY, source_digest TEXT, report TEXT, created REAL)')
         self.db.execute("UPDATE jobs SET status='failed', error=? WHERE status='submitting'",
                         ("ارسال قبلی کامل نشد؛ وضعیت آن را در حساب Speechmatics بررسی کنید.",))
         self.db.commit()
@@ -217,6 +220,7 @@ class SpeechService:
 
     def cleanup(self):
         self.db.execute("DELETE FROM jobs WHERE created < ?", (time.time() - 86400,))
+        self.db.execute('DELETE FROM minutes_reports WHERE job_id NOT IN (SELECT id FROM jobs)')
         self.db.commit()
 
     @staticmethod
@@ -287,6 +291,32 @@ class SpeechService:
             raise error from None
         with self.lock:
             return self.public_job(self.db.execute("SELECT * FROM jobs WHERE id=?", (identifier,)).fetchone())
+
+    def get_minutes(self, identifier, generate=False):
+        job=self.poll(identifier)
+        if job['status']!='done' or not job.get('result',{}).get('segments'):
+            raise ServiceError(409,'minutes_no_transcript','ابتدا متن پردازش‌شده و غیرخالی جلسه باید آماده شود.')
+        segments=job['result']['segments']
+        digest=source_digest(segments)
+        with self.lock:
+            row=self.db.execute('SELECT report FROM minutes_reports WHERE job_id=? AND source_digest=?',(identifier,digest)).fetchone()
+        if row:
+            return json.loads(row['report'])
+        if not generate:
+            raise ServiceError(404,'minutes_missing','هنوز پیش‌نویس هوشمند برای این فایل آماده نشده است.')
+        if not self.minutes_lock.acquire(blocking=False):
+            raise ServiceError(409,'minutes_busy','تحلیل متن دیگری در حال انجام است؛ کمی بعد دوباره تلاش کنید.')
+        try:
+            report=generate_report(self.directory,segments)
+            report.update(sourceJobId=identifier,generatedBy='openai',generatedAt=time.time())
+            with self.lock:
+                self.db.execute('INSERT OR REPLACE INTO minutes_reports VALUES (?,?,?,?)',(identifier,digest,json.dumps(report,ensure_ascii=False),time.time()))
+                self.db.commit()
+            return report
+        except MinutesError as error:
+            raise ServiceError(error.status,error.code,str(error)) from None
+        finally:
+            self.minutes_lock.release()
 
     def poll(self, identifier):
         with self.lock:
@@ -369,7 +399,8 @@ def handler_for(service, allowed_origins):
                 return self.reply(204)
             if self.command == "GET" and route == "/status":
                 return self.reply(200, {"provider": "Speechmatics", "configured": bool(service.api_key()),
-                                        "maxUploadMB": None, "authRequired": True, "retentionHours": 24})
+                                        "maxUploadMB": None, "authRequired": True, "retentionHours": 24,
+                                        "minutesConfigured":minutes_configured(service.directory)})
             if self.command == 'GET' and route == '/connect':
                 body = ('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8">'
                         '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -402,7 +433,7 @@ def handler_for(service, allowed_origins):
                     return self.reply(303, headers=headers)
                 return self.reply(200, {'authorized': True}, headers=headers)
             # Browser sessions can process audio, but never change provider credentials.
-            processing_route = route == '/jobs' or bool(re.fullmatch(r'/jobs/[a-f0-9-]{36}', route))
+            processing_route = route == '/jobs' or bool(re.fullmatch(r'/jobs/[a-f0-9-]{36}(?:/minutes)?', route))
             if not (processing_route and service.session_authorized(self.headers.get('Cookie', ''))):
                 service.authenticate(self.headers.get("Authorization", ""), self.client_address[0])
             if self.command == "GET" and route == "/access":
@@ -424,6 +455,8 @@ def handler_for(service, allowed_origins):
                 return self.reply(202, service.submit(audio, self.headers.get("X-Audio-Filename", ""), self.headers.get("X-Request-ID", "")))
             if self.command == "GET" and re.fullmatch(r"/jobs/[a-f0-9-]{36}", route):
                 return self.reply(200, service.poll(route.rsplit("/", 1)[-1]))
+            if self.command in ('GET','POST') and re.fullmatch(r'/jobs/[a-f0-9-]{36}/minutes',route):
+                return self.reply(200,service.get_minutes(route.split('/')[2],generate=self.command=='POST'))
             raise ServiceError(404, "not_found", "مسیر پیدا نشد.")
 
         def handle_request(self):

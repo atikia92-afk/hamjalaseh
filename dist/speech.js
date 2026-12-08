@@ -59,7 +59,7 @@ function speechReadiness(){
 }
 function updateSpeechReadiness(){const node=document.getElementById('speechReadiness');if(node)node.textContent=speechReadiness();}
 function realMeetingUploadPage(){
-  return `${heading('آزمایش با جلسه واقعی','فایل جلسه را بارگذاری کنید، متن فارسی را بگیرید و نام گوینده‌ها را تأیید کنید.')}<div class="info-strip"><span id="speechReadiness" role="status">${esc(speechReadiness())}</span><button class="text-button" data-speech="refresh">بررسی دوباره</button></div><section class="panel real-upload"><h2>فایل جلسه</h2><p class="faint spacer">برای این فایل یک جلسه تازه و بدون محتوای نمونه ساخته می‌شود. فایل اصلی و نتیجه در همین مرورگر قابل مرور می‌مانند.</p><form id="realMeetingUploadForm" class="spacer"><label class="field">عنوان جلسه<input name="title" maxlength="140" placeholder="مثلاً: جلسه هفتگی تیم"></label><label class="field">فایل صوتی جلسه<input type="file" name="audio" accept="audio/*,.webm,.mp4,.m4a,.mp3,.wav,.ogg,.flac" required></label><p class="faint">قالب‌های MP3، M4A، WAV، WEBM، OGG، FLAC و MP4 پذیرفته می‌شوند. سقف داخلی حجم برای تست برداشته شده است. ارسال مستقیم به سرویس پردازش برای فایل‌های کمتر از ۱ گیگابایت است.</p><label class="checkbox-label spacer"><input type="checkbox" name="consent" required>حاضران با ارسال این صدا به Speechmatics برای تبدیل گفتار به متن و تفکیک گوینده‌ها موافق‌اند.</label><p class="faint">مصرف از سهمیه سرویس است. سرور اشوین فایل خام را نگه نمی‌دارد؛ نتیجه حداکثر ۲۴ ساعت روی سرور برای دریافت می‌ماند. نگهداری در Speechmatics تابع شرایط آن سرویس است.</p><div class="form-actions"><button class="primary" type="submit">بارگذاری و شروع تحلیل</button></div><p id="speechUploadMessage" class="setup-message" role="status"></p></form></section><p class="faint spacer">خروجی این تست متن فارسی، زمان‌ها و برچسب گوینده‌هاست. تولید خودکار صورت‌جلسه و مصوبات هنوز فعال نیست.</p>`;
+  return `${heading('آزمایش با جلسه واقعی','فایل جلسه را بارگذاری کنید، متن فارسی را بگیرید و نام گوینده‌ها را تأیید کنید.')}<div class="info-strip"><span id="speechReadiness" role="status">${esc(speechReadiness())}</span><button class="text-button" data-speech="refresh">بررسی دوباره</button></div><section class="panel real-upload"><h2>فایل جلسه</h2><p class="faint spacer">برای این فایل یک جلسه تازه و بدون محتوای نمونه ساخته می‌شود. فایل اصلی و نتیجه در همین مرورگر قابل مرور می‌مانند.</p><form id="realMeetingUploadForm" class="spacer"><label class="field">عنوان جلسه<input name="title" maxlength="140" placeholder="مثلاً: جلسه هفتگی تیم"></label><label class="field">فایل صوتی جلسه<input type="file" name="audio" accept="audio/*,.webm,.mp4,.m4a,.mp3,.wav,.ogg,.flac" required></label><p class="faint">قالب‌های MP3، M4A، WAV، WEBM، OGG، FLAC و MP4 پذیرفته می‌شوند. سقف داخلی حجم برای تست برداشته شده است. ارسال مستقیم به سرویس پردازش برای فایل‌های کمتر از ۱ گیگابایت است.</p><label class="checkbox-label spacer"><input type="checkbox" name="consent" required>حاضران با ارسال این صدا به Speechmatics برای تبدیل گفتار به متن و تفکیک گوینده‌ها موافق‌اند.</label><p class="faint">مصرف از سهمیه سرویس است. سرور اشوین فایل خام را نگه نمی‌دارد؛ نتیجه حداکثر ۲۴ ساعت روی سرور برای دریافت می‌ماند. نگهداری در Speechmatics تابع شرایط آن سرویس است.</p><div class="form-actions"><button class="primary" type="submit">بارگذاری و شروع تحلیل</button></div><p id="speechUploadMessage" class="setup-message" role="status"></p></form></section><p class="faint spacer">خروجی این تست متن فارسی، زمان‌ها و برچسب گوینده‌هاست. پس از آماده‌شدن گفت‌وگوها، نام گوینده‌ها را تأیید کنید و پیش‌نویس آماده را در بخش صورت‌جلسه ببینید. تولید تازه به اتصال مدل تحلیل متن نیاز دارد.</p>`;
 }
 function validateMeetingAudio(file){
   if(!(file instanceof File)||!file.size)throw new Error('یک فایل صوتی معتبر و غیرخالی انتخاب کنید.');
@@ -87,7 +87,7 @@ function speechRecordControls(m,r){
   const status=job?.status;
   const messages={submitting:job?.error||(Number.isFinite(job?.uploadProgress)?job.uploadProgress===100?'ارسال اولیه کامل شد؛ در حال آماده‌سازی پردازش…':'در حال ارسال فایل · '+fa(job.uploadProgress)+'٪':'در حال ارسال…'),processing:'در حال تبدیل و تفکیک گوینده‌ها…',done:'تحلیل آماده بازبینی است.',failed:job?.error||'پردازش کامل نشد.'};
   const imported=r.importedJobId&&r.importedJobId===job?.id;
-  return `<div class="speech-record-controls"><span class="faint" role="status">${esc(imported?'متن این فایل به جلسه اضافه شده است.':messages[status]||'متن این فایل هنوز پردازش نشده است.')}</span>${m.status==='closed'?'<span class="faint">برای افزودن متن، صورت‌جلسه را بازگشایی کنید.</span>':imported?'':status==='done'?`<button class="primary small" data-speech="review" data-meeting="${m.id}" data-record="${r.id}">بازبینی و افزودن متن</button>`:status==='processing'||status==='submitting'?`<button class="secondary small" data-speech="resume" data-meeting="${m.id}" data-record="${r.id}">بررسی وضعیت</button>`:`<button class="secondary small" data-speech="analyze" data-meeting="${m.id}" data-record="${r.id}">${icon('mic')} تحلیل فارسی</button>`}</div>`;
+  return `<div class="speech-record-controls"><span class="faint" role="status">${esc(imported?'متن این فایل به جلسه اضافه شده است.':messages[status]||'متن این فایل هنوز پردازش نشده است.')}</span>${m.status==='closed'?'<span class="faint">برای افزودن متن، صورت‌جلسه را بازگشایی کنید.</span>':imported?`<button class="secondary small" data-speech="review" data-meeting="${m.id}" data-record="${r.id}">ویرایش گوینده‌ها</button>`:status==='done'?`<button class="primary small" data-speech="review" data-meeting="${m.id}" data-record="${r.id}">بازبینی و افزودن متن</button>`:status==='processing'||status==='submitting'?`<button class="secondary small" data-speech="resume" data-meeting="${m.id}" data-record="${r.id}">بررسی وضعیت</button>`:`<button class="secondary small" data-speech="analyze" data-meeting="${m.id}" data-record="${r.id}">${icon('mic')} تحلیل فارسی</button>`}</div>`;
 }
 async function confirmSpeechAnalysis(meetingId,recordId){
   const m=meeting(meetingId),r=m?.recordings.find(x=>x.id===recordId);if(!r||m.status==='closed')return;
@@ -129,12 +129,38 @@ async function pollSpeech(m,r){
   };
   speechPollers.set(r.id,true);await poll();
 }
-function reviewSpeech(m,r){
+function speakerLabels(result){return [...new Set(result.segments.map(s=>s.speaker).filter(Boolean))];}
+async function reviewSpeech(m,r){
   const result=r.processing?.result;if(!result||m.status==='closed')return;
-  if(r.importedJobId===r.processing.id){toast('این متن قبلاً اضافه شده است.');return;}
-  const labels=[...new Set(result.segments.map(s=>s.speaker).filter(Boolean))];
-  modal('بازبینی متن و معرفی گوینده‌ها',`<p>${fa(result.speakerCount)} گوینده با برچسب جدا تشخیص داده شده است${result.unknownSpeech?'؛ بخشی از گفتار هم گوینده نامشخص دارد':''}. این تعداد تخمینی است و لزوماً تعداد همه حاضران نیست.</p><form id="speechImportForm" data-meeting="${m.id}" data-record="${r.id}">${labels.map((label,i)=>`<label class="field">گوینده ${fa(i+1)}<select name="speaker:${esc(label)}"><option value="">فعلاً نامشخص</option>${state.people.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label>`).join('')}<div class="speech-preview">${result.segments.slice(0,8).map(s=>`<p><small>${formatSpeechTime(s.start)} · ${s.speaker?'گوینده '+fa(labels.indexOf(s.speaker)+1):'گوینده نامشخص'}</small><br>${esc(s.text)}</p>`).join('')||'<p>گفتار قابل‌تشخیصی در فایل پیدا نشد.</p>'}</div><p class="faint spacer">${fa(result.segments.length)} بخش گفت‌وگو به متن فعلی جلسه اضافه می‌شود. نام‌گذاری فقط برای همین فایل است و در جلسه بعد از روی صدا تکرار نمی‌شود.</p>${formActions('تأیید و افزودن به جلسه')}</form>`);
+  const labels=speakerLabels(result),mapped=r.speakerMap||{};
+  const options=selected=>`<option value="">فعلاً نامشخص</option>${state.people.map(p=>`<option value="${p.id}" ${selected===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}<option value="__new__">＋ معرفی فرد جدید</option>`;
+  modal('چه کسی چه گفت؟',`<p>${fa(result.speakerCount)} برچسب گوینده تشخیص داده شده است. نمونه‌ها را بشنوید و نام واقعی هر گوینده را تأیید کنید؛ برچسب‌ها ممکن است نیاز به اصلاح داشته باشند.</p><audio id="speakerReviewAudio" controls preload="metadata" class="speaker-review-audio"></audio><form id="speechImportForm" data-meeting="${m.id}" data-record="${r.id}"><div class="speaker-review-list">${labels.map((label,i)=>{const examples=result.segments.filter(s=>s.speaker===label).filter(s=>s.text.trim()).slice(0,3);const selected=mapped[label]||m.transcript.find(t=>t.sourceJobId===r.processing.id&&t.anonymousSpeaker===label)?.speaker||'';return `<section class="speaker-review-card"><h3>گوینده ${fa(i+1)} <small>${esc(label)}</small></h3><label class="field">نام این گوینده<select name="speaker:${esc(label)}" data-speaker-choice="${esc(label)}">${options(selected)}</select></label><div data-new-speaker="${esc(label)}" hidden><label class="field">نام فرد جدید<input name="new-name:${esc(label)}" maxlength="80" placeholder="نام و نام خانوادگی"></label><label class="field">نقش در جلسه<input name="new-role:${esc(label)}" maxlength="80" placeholder="اختیاری"></label></div>${examples.map(s=>`<blockquote><button type="button" class="text-button" data-speech="listen" data-start="${s.start}" data-end="${Math.min(s.end,s.start+30)}">پخش از ${formatSpeechTime(s.start)}</button><p>${esc(s.text)}</p></blockquote>`).join('')}</section>`;}).join('')}</div>${result.unknownSpeech?'<p class="faint spacer">بخشی از گفتار گویندهٔ نامشخص دارد و بعداً قابل اصلاح است.</p>':''}<p class="faint spacer">انتخاب هر نام به همهٔ بخش‌های همان برچسب در همین فایل اعمال می‌شود. یادداشت‌های قبلی حفظ می‌شوند.</p>${formActions(r.importedJobId===r.processing.id?'ذخیره نام گوینده‌ها':'تأیید و افزودن گفت‌وگوها')}</form>`);
+  const audio=$('#speakerReviewAudio');
+  try{const blob=await dbGet(r.id);if(blob&&audio?.isConnected){audio.src=blobUrl(blob);audio.addEventListener('timeupdate',()=>{if(audio.dataset.stop&&audio.currentTime>=Number(audio.dataset.stop))audio.pause();});}else if(audio)audio.hidden=true;}catch{if(audio)audio.hidden=true;}
 }
+function playSpeakerSnippet(button){const audio=$('#speakerReviewAudio');if(!audio?.src){toast('صدای این فایل در مرورگر موجود نیست.');return;}audio.currentTime=Number(button.dataset.start);audio.dataset.stop=button.dataset.end;audio.play().catch(()=>toast('پخش صدا انجام نشد؛ از کنترل پخش استفاده کنید.'));}
+function normalizePersonName(name){return name.trim().replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/\s+/g,' ');}
+function createMeetingPerson(name,role){
+  name=normalizePersonName(name);if(!name||name.length>80)throw new Error('نام فرد جدید را وارد کنید.');
+  const existing=state.people.find(p=>normalizePersonName(p.name)===name);if(existing)return existing;
+  const p={id:uid(),name,role:role.trim().slice(0,80)||'حاضر جلسه',color:'#e7eee8',sample:false};state.people.push(p);return p;
+}
+function applySpeakerReview(m,r,data){
+  if(m.status==='closed')throw new Error('صورت‌جلسه بسته است.');
+  const labels=speakerLabels(r.processing.result),pending=[];
+  for(const label of labels){const selected=data.get('speaker:'+label)||'';if(selected==='__new__'){const name=normalizePersonName(String(data.get('new-name:'+label)||''));if(!name||name.length>80)throw new Error('نام معتبر (تا ۸۰ نویسه) برای '+label+' را وارد کنید.');pending.push({label,name,role:String(data.get('new-role:'+label)||'')});}else if(selected&&!person(selected))throw new Error('فرد انتخاب‌شده معتبر نیست.');}
+  const map=Object.fromEntries(labels.map(label=>[label,data.get('speaker:'+label)||null]));
+  for(const p of pending)map[p.label]=createMeetingPerson(p.name,p.role).id;
+  if(r.importedJobId!==r.processing.id){
+    const added=r.processing.result.segments.map(s=>({id:uid(),speaker:map[s.speaker]||null,anonymousSpeaker:s.speaker,sourceJobId:r.processing.id,start:s.start,end:s.end,time:formatSpeechTime(s.start),text:s.text}));
+    m.transcript.push(...added);r.importedJobId=r.processing.id;
+  }else{for(const t of m.transcript)if(t.sourceJobId===r.processing.id)t.speaker=map[t.anonymousSpeaker]||null;}
+  r.speakerMap=map;for(const id of Object.values(map))if(id&&!m.people.includes(id))m.people.push(id);
+  m.speechSpeakerCount=r.processing.result.speakerCount;m.duration=Math.max(m.duration||0,Math.ceil(Math.max(0,...r.processing.result.segments.map(s=>s.end))/60));save();
+}
+function showMeetingPersonForm(m,segment){if(m.status==='closed')return;modal('معرفی فرد جدید',`<form id="meetingPersonForm" data-meeting="${m.id}" data-segment="${esc(segment||'')}"><label class="field">نام و نام خانوادگی<input name="name" maxlength="80" required></label><label class="field">نقش در جلسه<input name="role" maxlength="80" placeholder="اختیاری"></label>${formActions('افزودن به جلسه')}</form>`);}
+document.addEventListener('change',event=>{const select=event.target.closest('[data-speaker-choice]');if(!select)return;const card=select.closest('.speaker-review-card');const area=card?.querySelector('[data-new-speaker]');if(area){area.hidden=select.value!=='__new__';const name=area.querySelector('input');if(name)name.required=select.value==='__new__';}});
+
 function formatSpeechTime(seconds){const value=Math.max(0,Math.floor(seconds));return String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0');}
 function showMeetingUpload(m){
   if(m.status==='closed')return;
@@ -147,10 +173,12 @@ document.addEventListener('click',async event=>{
   if(button.dataset.speech==='upload'&&m)showMeetingUpload(m);
   if(button.dataset.speech==='analyze'&&r)await confirmSpeechAnalysis(m.id,r.id);
   if(button.dataset.speech==='resume'&&r)await pollSpeech(m,r);
-  if(button.dataset.speech==='review'&&r)reviewSpeech(m,r);
+  if(button.dataset.speech==='review'&&r)await reviewSpeech(m,r);
+  if(button.dataset.speech==='listen')playSpeakerSnippet(button);
+  if(button.dataset.speech==='new-person'&&m)showMeetingPersonForm(m,button.dataset.segment);
 });
 document.addEventListener('submit',async event=>{
-  const form=event.target;if(!['realMeetingUploadForm','speechConsentForm','speechImportForm','meetingAudioForm'].includes(form.id))return;
+  const form=event.target;if(!['realMeetingUploadForm','speechConsentForm','speechImportForm','meetingAudioForm','meetingPersonForm'].includes(form.id))return;
   event.preventDefault();const data=new FormData(form);const button=form.querySelector('[type="submit"]');if(button)button.disabled=true;
   try{
     if(form.id==='realMeetingUploadForm'){
@@ -164,11 +192,13 @@ document.addEventListener('submit',async event=>{
       const record={id:uid(),date:new Date().toISOString(),seconds:0,ext,uploaded:true};await dbPut(record.id,file);m.recordings.push(record);save();$('#dialog').close();render();toast('فایل در مرورگر ذخیره شد. برای پردازش، تحلیل فارسی را بزنید.');
     }else if(form.id==='speechImportForm'){
       const m=meeting(form.dataset.meeting),r=m?.recordings.find(x=>x.id===form.dataset.record);if(!r||m.status==='closed')throw new Error('جلسه قابل ویرایش نیست.');
-      if(r.importedJobId===r.processing.id)throw new Error('این متن قبلاً اضافه شده است.');
-      const result=r.processing.result;
-      const added=result.segments.map(s=>{const selected=data.get('speaker:'+s.speaker);return {id:uid(),speaker:person(selected)?selected:null,anonymousSpeaker:s.speaker,sourceJobId:r.processing.id,start:s.start,end:s.end,time:formatSpeechTime(s.start),text:s.text};});
-      m.transcript.push(...added);for(const t of added)if(t.speaker&&!m.people.includes(t.speaker))m.people.push(t.speaker);
-      r.importedJobId=r.processing.id;m.speechSpeakerCount=result.speakerCount;save();$('#dialog').close();tab='transcript';render();toast('متن و نام‌های تأییدشده به جلسه اضافه شد.');
+      applySpeakerReview(m,r,data);$('#dialog').close();tab='transcript';render();toast('گفت‌وگوها و نام گوینده‌ها ذخیره شدند.');
+    }else if(form.id==='meetingPersonForm'){
+      const m=meeting(form.dataset.meeting);if(!m||m.status==='closed')throw new Error('جلسه قابل ویرایش نیست.');
+      const p=createMeetingPerson(String(data.get('name')||''),String(data.get('role')||''));
+      if(!m.people.includes(p.id))m.people.push(p.id);const t=m.transcript.find(t=>t.id===form.dataset.segment);
+      if(t){for(const item of m.transcript)if(item.id===t.id||(t.sourceJobId&&t.anonymousSpeaker&&item.sourceJobId===t.sourceJobId&&item.anonymousSpeaker===t.anonymousSpeaker))item.speaker=p.id;const r=m.recordings.find(r=>r.processing?.id===t.sourceJobId);if(r&&t.anonymousSpeaker){r.speakerMap||={};r.speakerMap[t.anonymousSpeaker]=p.id;}}
+      save();$('#dialog').close();render();toast('فرد جدید به جلسه اضافه شد.');
     }
   }catch(error){toast(error.message);const message=$('#speechUploadMessage');if(message)message.textContent=error.message;}
   finally{if(button?.isConnected)button.disabled=false;}
