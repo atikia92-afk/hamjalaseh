@@ -7,7 +7,7 @@ import time
 import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from speech_service import SpeechService, ServiceError, handler_for, normalize_transcript
+from speech_service import SpeechService, ServiceError, handler_for, normalize_transcript, SESSION_COOKIE
 
 TOKEN = 'test-only-access-code-not-a-real-secret'
 TRANSCRIPT = {"results": [
@@ -154,6 +154,62 @@ class ServiceTests(unittest.TestCase):
                 self.assertNotIn('test-only-provider-key-123', json.dumps(result))
                 conn.close()
             self.assertEqual(len(self.calls), 1, 'unauthorized attempts must never reach the provider')
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_processing_session_is_private_expires_and_cannot_configure(self):
+        self.configure()
+        server = ThreadingHTTPServer(('127.0.0.1', 0), handler_for(self.service, {'https://ashvin.atiekiaee.ir'}))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            def request(method, path, headers=None, body=None):
+                conn = http.client.HTTPConnection('127.0.0.1', server.server_port)
+                conn.request(method, path, body=body, headers=headers or {})
+                response = conn.getresponse()
+                result = response.status, json.loads(response.read()), dict(response.getheaders())
+                conn.close()
+                return result
+            self.assertFalse(request('GET', '/session')[1]['authorized'])
+            self.assertEqual(request('POST', '/session')[0], 401)
+            status, data, headers = request('POST', '/session', {
+                'Authorization': 'Bearer '+TOKEN, 'Origin': 'https://ashvin.atiekiaee.ir'})
+            self.assertEqual(status, 200)
+            self.assertEqual(data, {'authorized': True})
+            cookie = headers['Set-Cookie']
+            self.assertIn('Secure; HttpOnly; SameSite=Strict', cookie)
+            self.assertIn('Path=/api/ashvin/', cookie)
+            self.assertEqual(headers['Access-Control-Allow-Credentials'], 'true')
+            self.assertNotIn(TOKEN, cookie)
+            self.assertNotIn('test-only-provider-key-123', json.dumps(data))
+            auth = {'Cookie': cookie.split(';')[0]}
+            self.assertTrue(request('GET', '/session', auth)[1]['authorized'])
+            self.assertEqual(request('GET', '/access', auth)[0], 401)
+            self.assertEqual(request('POST', '/config', auth, json.dumps({'apiKey':'new-test-provider-key'}))[0], 401)
+            self.assertEqual(request('GET', '/session', {'Cookie': SESSION_COOKIE+'='+'x'*43})[1]['authorized'], False)
+            upload = {**auth, 'Content-Type':'audio/wav', 'X-Audio-Filename':'test.wav', 'X-Request-ID':'session-test-123'}
+            self.assertEqual(request('POST', '/jobs', upload, b'audio')[0], 202)
+            self.assertEqual(request('GET', '/session', {**auth, 'Origin':'https://untrusted.example'})[0], 403)
+            self.service.db.execute('UPDATE sessions SET expires=?', (time.time()-1,))
+            self.service.db.commit()
+            self.assertFalse(request('GET', '/session', auth)[1]['authorized'])
+            self.assertEqual(request('POST', '/jobs', upload, b'audio')[0], 401)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_private_connect_page_exchanges_code_without_secret_redirect(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), handler_for(self.service, set()))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            conn = http.client.HTTPConnection('127.0.0.1', server.server_port)
+            conn.request('POST', '/connect', body='code='+TOKEN, headers={'Origin':'https://atiekiaee.ir'})
+            response = conn.getresponse()
+            response.read()
+            self.assertEqual(response.status, 303)
+            self.assertEqual(response.getheader('Location'), 'https://ashvin.atiekiaee.ir/#upload')
+            self.assertIn('HttpOnly', response.getheader('Set-Cookie'))
+            conn.close()
         finally:
             server.shutdown()
             server.server_close()

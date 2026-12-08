@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -13,13 +14,16 @@ import urllib.error
 import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.cookies import SimpleCookie, CookieError
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 MAX_AUDIO = 25 * 1024 * 1024
 PROVIDER_URL = "https://eu1.asr.api.speechmatics.com/v2"
 EXTENSIONS = {"webm", "wav", "mp3", "m4a", "mp4", "ogg", "flac", "mpeg", "mpga"}
 JOB_ID = re.compile(r"[a-zA-Z0-9_-]{5,100}\Z")
+SESSION_AGE = 7 * 86400
+SESSION_COOKIE = '__Secure-ashvin_test'
 
 
 class ServiceError(Exception):
@@ -90,6 +94,7 @@ class SpeechService:
         self.db.execute("""CREATE TABLE IF NOT EXISTS jobs (
             id TEXT PRIMARY KEY, request_id TEXT UNIQUE, created REAL, updated REAL,
             status TEXT, provider_id TEXT, result TEXT, error TEXT)""")
+        self.db.execute("CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, expires REAL)")
         self.db.execute("UPDATE jobs SET status='failed', error=? WHERE status='submitting'",
                         ("ارسال قبلی کامل نشد؛ وضعیت آن را در حساب Speechmatics بررسی کنید.",))
         self.db.commit()
@@ -99,6 +104,28 @@ class SpeechService:
             return json.loads((self.directory / "provider.json").read_text())["api_key"]
         except (OSError, ValueError, KeyError):
             return ""
+
+    def create_session(self):
+        token = secrets.token_urlsafe(32)
+        with self.lock:
+            self.db.execute('DELETE FROM sessions WHERE expires <= ?', (time.time(),))
+            self.db.execute('INSERT INTO sessions VALUES (?, ?)',
+                            (hashlib.sha256(token.encode()).hexdigest(), time.time() + SESSION_AGE))
+            self.db.commit()
+        return token
+
+    def session_authorized(self, cookie_header):
+        try:
+            cookies = SimpleCookie(cookie_header)
+            token = cookies[SESSION_COOKIE].value if SESSION_COOKIE in cookies else ''
+        except CookieError:
+            return False
+        if not re.fullmatch(r'[A-Za-z0-9_-]{43}', token):
+            return False
+        with self.lock:
+            row = self.db.execute('SELECT expires FROM sessions WHERE token_hash=?',
+                                  (hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+            return bool(row and row['expires'] > time.time())
 
     def authenticate(self, authorization, address):
         now = time.time()
@@ -239,7 +266,7 @@ def handler_for(service, allowed_origins):
         def log_message(self, *args):
             pass  # No tokens, audio, transcript text or request bodies in access logs.
 
-        def reply(self, status, value=None):
+        def reply(self, status, value=None, headers=None):
             body = json.dumps(value, ensure_ascii=False).encode() if value is not None else b""
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -249,9 +276,12 @@ def handler_for(service, allowed_origins):
             origin = self.headers.get("Origin", "")
             if origin in allowed_origins:
                 self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Access-Control-Allow-Credentials", "true")
                 self.send_header("Vary", "Origin")
                 self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Audio-Filename, X-Request-ID")
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
 
@@ -269,15 +299,49 @@ def handler_for(service, allowed_origins):
 
         def dispatch(self):
             origin = self.headers.get("Origin", "")
-            if origin and origin not in allowed_origins:
-                raise ServiceError(403, "origin", "این مبدأ اجازه دسترسی ندارد.")
             route = urlsplit(self.path).path.rstrip("/")
+            if origin and origin not in allowed_origins and not (route == '/connect' and origin == 'https://atiekiaee.ir'):
+                raise ServiceError(403, "origin", "این مبدأ اجازه دسترسی ندارد.")
             if self.command == "OPTIONS":
                 return self.reply(204)
             if self.command == "GET" and route == "/status":
                 return self.reply(200, {"provider": "Speechmatics", "configured": bool(service.api_key()),
                                         "maxUploadMB": 25, "authRequired": True, "retentionHours": 24})
-            service.authenticate(self.headers.get("Authorization", ""), self.client_address[0])
+            if self.command == 'GET' and route == '/connect':
+                body = ('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8">'
+                        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                        '<title>اتصال خصوصی آزمایش اشوین</title><body><main>'
+                        '<h1>فعال‌کردن دسترسی آزمایش</h1><p>این صفحه فقط برای صاحب اپ است. کلید Speechmatics را اینجا وارد نکنید.</p>'
+                        '<form method="post"><label>کد خصوصی مدیریت <input type="password" name="code" required autocomplete="off"></label>'
+                        '<button type="submit">فعال‌کردن این مرورگر</button></form></main></body></html>').encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Referrer-Policy', 'no-referrer')
+                self.send_header('Content-Security-Policy', "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.command == 'GET' and route == '/session':
+                return self.reply(200, {'authorized': service.session_authorized(self.headers.get('Cookie', ''))})
+            if self.command == 'POST' and route in ('/session', '/connect'):
+                authorization = self.headers.get('Authorization', '')
+                if route == '/connect':
+                    code = parse_qs(self.body(4096).decode()).get('code', [''])[0]
+                    authorization = 'Bearer ' + code
+                service.authenticate(authorization, self.client_address[0])
+                cookie = (SESSION_COOKIE + '=' + service.create_session() + '; Path=/api/ashvin/; '
+                          'Max-Age=' + str(SESSION_AGE) + '; Secure; HttpOnly; SameSite=Strict')
+                headers = {'Set-Cookie': cookie, 'Referrer-Policy': 'no-referrer'}
+                if route == '/connect':
+                    headers['Location'] = 'https://ashvin.atiekiaee.ir/#upload'
+                    return self.reply(303, headers=headers)
+                return self.reply(200, {'authorized': True}, headers=headers)
+            # Browser sessions can process audio, but never change provider credentials.
+            processing_route = route == '/jobs' or bool(re.fullmatch(r'/jobs/[a-f0-9-]{36}', route))
+            if not (processing_route and service.session_authorized(self.headers.get('Cookie', ''))):
+                service.authenticate(self.headers.get("Authorization", ""), self.client_address[0])
             if self.command == "GET" and route == "/access":
                 # This deployment has one owner credential, never a public/user grant.
                 return self.reply(200, {"authorized": True, "role": "admin"})

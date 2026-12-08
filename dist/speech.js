@@ -1,67 +1,67 @@
 'use strict';
-// All provider credentials remain on the server. Speaker names are assigned by the user.
+// Provider credentials and management remain on the backend, outside this demo.
 const SPEECH_API = 'https://atiekiaee.ir/api/ashvin';
-let speechStatus = null, speechStatusPending = false;
-let speechAdminState = 'unknown', speechAdminAttempt = 0;
-const speechPollers = new Map();
-function accessCode(){try{return sessionStorage.getItem('ashvin-processing-access')||'';}catch{return '';}}
-function isSpeechAdmin(){return speechAdminState==='authenticated';}
-function forgetSpeechAdmin(){
-  speechAdminAttempt++;speechAdminState='anonymous';
-  try{sessionStorage.removeItem('ashvin-processing-access');}catch{}
-  for(const timer of speechPollers.values())clearTimeout(timer);speechPollers.clear();
-  syncSpeechAdminUI();
-}
-async function verifySpeechAdmin(token){
-  const attempt=++speechAdminAttempt;speechAdminState='checking';syncSpeechAdminUI();
-  try{
-    const result=await speechRequest('/access',{token});
-    if(attempt!==speechAdminAttempt)return false;
-    if(result.authorized!==true||result.role!=='admin')throw new Error('این دسترسی متعلق به مدیر نیست.');
-    sessionStorage.setItem('ashvin-processing-access',token);speechAdminState='authenticated';
-    return true;
-  }catch(error){
-    if(attempt===speechAdminAttempt)forgetSpeechAdmin();
-    throw error;
-  }finally{syncSpeechAdminUI();}
-}
-function syncSpeechAdminUI(){
-  if(speechAdminState==='unknown'){
-    const token=accessCode();speechAdminState=token?'checking':'anonymous';
-    if(token)setTimeout(()=>{if(speechAdminState==='checking'&&accessCode()===token)verifySpeechAdmin(token).catch(()=>{}).finally(()=>render());},0);
-  }
-  const nav=document.getElementById('speechAdminNav');if(nav)nav.hidden=!isSpeechAdmin();
-  const role=document.getElementById('workspaceRole');if(role)role.textContent=isSpeechAdmin()?'مدیر فضای کاری':'فضای شخصی این مرورگر';
-  const entry=document.getElementById('speechAdminEntry');
-  if(entry){entry.textContent=isSpeechAdmin()?'تنظیمات مدیر':'ورود مدیر';entry.href=isSpeechAdmin()?'#processing':'#admin';}
-}
-function speechAdminLoginPage(){
-  if(speechAdminState==='checking')return `${heading('ورود مدیر','در حال بررسی دسترسی…')}<section class="panel admin-login"><p role="status">دسترسی مدیر در سرور بررسی می‌شود.</p></section>`;
-  return `${heading('ورود مدیر','تنظیمات سرویس فقط برای مدیر فضای کاری در دسترس است.')}<section class="panel admin-login"><h2>ورود با کد خصوصی</h2><p class="faint spacer">کد خصوصی مدیریت را وارد کنید. این کد با کلید سرویس فرق دارد.</p><form id="speechAccessForm" class="spacer"><label class="field">کد خصوصی مدیر<input name="accessCode" type="password" autocomplete="off" required minlength="20" maxlength="150" placeholder="کد مدیریت"></label><button class="primary small" type="submit">ورود مدیر</button></form><p class="faint spacer">ورود فقط برای نشست همین مرورگر است. کد را با دیگران به اشتراک نگذارید.</p><p id="speechSetupMessage" class="setup-message" role="status"></p></section>`;
-}
-async function speechRequest(path, options={}){
-  const {token=accessCode(),...rest}=options;
-  const response=await fetch(SPEECH_API+path,{...rest,headers:{...(token?{Authorization:'Bearer '+token}:{}),...rest.headers},credentials:'omit',signal:AbortSignal.timeout(150000)});
+let speechStatus=null, speechAccessState='unknown', speechAccessPromise=null, initialAudioMeeting=null;
+const speechPollers=new Map();
+async function speechRequest(path,options={}){
+  const {token='',...rest}=options;
+  const response=await fetch(SPEECH_API+path,{...rest,headers:{...(token?{Authorization:'Bearer '+token}:{}),...rest.headers},credentials:'include',signal:AbortSignal.timeout(150000)});
   const data=await response.json().catch(()=>({message:'پاسخ سرور معتبر نیست.'}));
-  if(!response.ok){if(response.status===401&&token===accessCode()){forgetSpeechAdmin();setTimeout(()=>render(),0);}const error=new Error(data.message||'ارتباط با پردازشگر برقرار نشد.');error.code=data.error;throw error;}
+  if(!response.ok){
+    if(response.status===401){speechAccessState='missing';updateSpeechReadiness();}
+    const error=new Error(response.status===401?'دسترسی آزمایش در این مرورگر فعال نیست.':data.message||'ارتباط با پردازشگر برقرار نشد.');error.code=data.error;throw error;
+  }
   return data;
 }
-async function loadSpeechStatus(){
-  if(speechStatusPending)return;speechStatusPending=true;
-  try{speechStatus=await speechRequest('/status');}catch{speechStatus={unavailable:true};}
-  finally{speechStatusPending=false;if(['processing','admin'].includes(route()[0]))render();}
+async function ensureSpeechAccess(){
+  if(speechAccessState==='ready')return true;
+  if(speechAccessPromise)return speechAccessPromise;
+  speechAccessState='checking';updateSpeechReadiness();
+  speechAccessPromise=(async()=>{
+    try{
+      let access=await speechRequest('/session');
+      let legacy='';try{legacy=sessionStorage.getItem('ashvin-processing-access')||'';}catch{}
+      if(!access.authorized&&legacy){await speechRequest('/session',{method:'POST',token:legacy});access=await speechRequest('/session');}
+      try{sessionStorage.removeItem('ashvin-processing-access');}catch{}
+      speechAccessState=access.authorized?'ready':'missing';
+      speechStatus=await speechRequest('/status');
+      return access.authorized===true;
+    }catch{if(speechAccessState!=='missing')speechAccessState='unavailable';return false;}
+    finally{speechAccessPromise=null;updateSpeechReadiness();}
+  })();
+  return speechAccessPromise;
 }
-function processingPage(){
-  if(!isSpeechAdmin())return speechAdminLoginPage();
-  if(!speechStatus&&!speechStatusPending)setTimeout(loadSpeechStatus,0);
-  const ready=speechStatus?.configured;
-  return `${heading('تنظیمات پردازش صدا','مدیریت اتصال و سهمیه سرویس')}<div class="section-heading"><p class="faint">با دسترسی مدیر وارد شده‌اید.</p><button class="secondary small" data-speech="logout">خروج از مدیریت</button></div><div class="info-strip">${icon('info')}<span>${speechStatus?.unavailable?'ارتباط با سرویس برقرار نیست. دوباره بررسی کنید.':ready?'پردازش صدا آماده است. برای تحلیل، بخش ضبط و صدای جلسه را باز کنید.':'سرویس هنوز تنظیم نشده است. کلید را در فرم زیر ثبت کنید.'}</span></div><div class="setup-grid"><section class="panel"><h2>وضعیت سرویس</h2><p class="spacer">سرویس: Speechmatics</p><p class="faint spacer">فایل‌ها برای تبدیل گفتار فارسی و تفکیک گوینده‌های همان فایل فرستاده می‌شوند. نام گوینده‌ها را در نتیجه هر فایل تأیید کنید.</p><p class="faint spacer">سقف هر فایل ۲۵ مگابایت است. هزینه و سهمیه را در حساب سرویس بررسی کنید.</p><button class="secondary small spacer" data-speech="refresh">${icon('clock')} بررسی اتصال</button><p class="faint spacer"><a href="https://portal.speechmatics.com/" target="_blank" rel="noopener noreferrer">حساب Speechmatics</a></p></section><section class="panel"><h2>کلید سرویس</h2><p class="faint spacer">کلید فعلی نمایش داده نمی‌شود. برای تعویض، کلید تازه را ثبت کنید؛ کلید فقط روی سرور نگهداری می‌شود.</p><form id="speechProviderForm" class="spacer"><label class="field">کلید API سرویس<input name="apiKey" type="password" autocomplete="off" required minlength="16" maxlength="8192" placeholder="کلید تازه"></label><button class="primary small" type="submit">بررسی و ثبت امن کلید</button><p class="faint spacer">${ready?'وضعیت: کلید ثبت شده است.':'وضعیت: کلیدی ثبت نشده است.'}</p></form><p id="speechSetupMessage" class="setup-message" role="status"></p></section></div>`;
-
+function syncSpeechAccessUI(){if(speechAccessState==='unknown')setTimeout(()=>ensureSpeechAccess(),0);}
+function speechReadiness(){
+  if(speechAccessState==='unknown'||speechAccessState==='checking')return 'در حال بررسی آمادگی پردازش…';
+  if(speechAccessState==='unavailable')return 'ارتباط با پردازشگر برقرار نشد. دوباره بررسی کنید.';
+  if(speechAccessState!=='ready')return 'دسترسی آزمایش در این مرورگر فعال نیست؛ ضبط و ذخیره محلی همچنان در دسترس است.';
+  return speechStatus?.configured?'آماده دریافت و تحلیل فایل جلسه واقعی':'سرویس پردازش موقتاً آماده نیست.';
+}
+function updateSpeechReadiness(){const node=document.getElementById('speechReadiness');if(node)node.textContent=speechReadiness();}
+function realMeetingUploadPage(){
+  return `${heading('آزمایش با جلسه واقعی','فایل جلسه را بارگذاری کنید، متن فارسی را بگیرید و نام گوینده‌ها را تأیید کنید.')}<div class="info-strip"><span id="speechReadiness" role="status">${esc(speechReadiness())}</span><button class="text-button" data-speech="refresh">بررسی دوباره</button></div><section class="panel real-upload"><h2>فایل جلسه</h2><p class="faint spacer">برای این فایل یک جلسه تازه و بدون محتوای نمونه ساخته می‌شود. فایل اصلی و نتیجه در همین مرورگر قابل مرور می‌مانند.</p><form id="realMeetingUploadForm" class="spacer"><label class="field">عنوان جلسه<input name="title" maxlength="140" placeholder="مثلاً: جلسه هفتگی تیم"></label><label class="field">فایل صوتی · حداکثر ۲۵ مگابایت<input type="file" name="audio" accept="audio/*,.webm,.mp4,.m4a,.mp3,.wav,.ogg,.flac" required></label><p class="faint">قالب‌های MP3، M4A، WAV، WEBM، OGG، FLAC و MP4 پذیرفته می‌شوند. برای شروع، بخشی کوتاه و واضح از جلسه مناسب است.</p><label class="checkbox-label spacer"><input type="checkbox" name="consent" required>حاضران با ارسال این صدا به Speechmatics برای تبدیل گفتار به متن و تفکیک گوینده‌ها موافق‌اند.</label><p class="faint">مصرف از سهمیه سرویس است. سرور اشوین فایل خام را نگه نمی‌دارد؛ نتیجه حداکثر ۲۴ ساعت روی سرور برای دریافت می‌ماند. نگهداری در Speechmatics تابع شرایط آن سرویس است.</p><div class="form-actions"><button class="primary" type="submit">بارگذاری و شروع تحلیل</button></div><p id="speechUploadMessage" class="setup-message" role="status"></p></form></section><p class="faint spacer">خروجی این تست متن فارسی، زمان‌ها و برچسب گوینده‌هاست. تولید خودکار صورت‌جلسه و مصوبات هنوز فعال نیست.</p>`;
+}
+function validateMeetingAudio(file){
+  if(!(file instanceof File)||!file.size||file.size>25*1024*1024)throw new Error('فایل صوتی معتبر و حداکثر ۲۵ مگابایت انتخاب کنید.');
+  const ext=file.name.split('.').pop().toLowerCase();if(!['webm','mp3','wav','m4a','mp4','ogg','flac','mpeg','mpga'].includes(ext))throw new Error('قالب فایل پشتیبانی نمی‌شود.');return ext;
+}
+async function createRealMeeting(file,title,consent){
+  const ext=validateMeetingAudio(file);
+  if(!consent)throw new Error('تأیید رضایت حاضران برای ارسال لازم است.');
+  if(!await ensureSpeechAccess())throw new Error(speechReadiness());
+  speechStatus=await speechRequest('/status');if(!speechStatus.configured)throw new Error('سرویس پردازش موقتاً آماده نیست.');
+  const r={id:uid(),date:new Date().toISOString(),seconds:0,ext,uploaded:true};
+  const m={id:uid(),title:title.trim()||file.name.replace(/\.[^.]+$/,''),date:new Date().toISOString(),duration:0,status:'open',chain:uid(),parent:null,people:[],sample:false,minutes:'',transcript:[],recordings:[r]};
+  await dbPut(r.id,file);state.meetings.unshift(m);
+  try{save();}catch(error){state.meetings=state.meetings.filter(x=>x.id!==m.id);await dbDelete(r.id);throw error;}
+  initialAudioMeeting=m.id;location.hash='meeting/'+m.id;tab='audio';render();
+  await submitSpeech(m,r);return m;
 }
 function processingBanner(m){
   const detected=(m.transcript||[]).filter(t=>t.sourceJobId);
   const groups=new Set(detected.filter(t=>t.anonymousSpeaker).map(t=>t.sourceJobId+':'+t.anonymousSpeaker));
-  return `<div class="processing-banner"><div><strong>تبدیل صدای فارسی و تفکیک گوینده‌ها</strong><p>پس از ضبط، فایل را برای تحلیل بفرستید و متن و نام گوینده‌ها را بازبینی کنید.${groups.size?' '+fa(groups.size)+' برچسب گوینده از فایل‌های پردازش‌شده ثبت شده است.':''}</p></div>${isSpeechAdmin()?'<a href="#processing" class="secondary small">تنظیمات پردازش</a>':'<span class="faint">تحلیل صدا در این نسخه به دسترسی مدیر نیاز دارد.</span>'}</div>`;
+  return `<div class="processing-banner"><div><strong>تبدیل صدای فارسی و تفکیک گوینده‌ها</strong><p>پس از ضبط، فایل را برای تحلیل بفرستید و متن و نام گوینده‌ها را بازبینی کنید.${groups.size?' '+fa(groups.size)+' برچسب گوینده از فایل‌های پردازش‌شده ثبت شده است.':''}</p></div><span class="faint">فایل تا ۲۵ مگابایت</span></div>`;
 }
 function speechRecordControls(m,r){
   const job=r.processing;
@@ -73,14 +73,14 @@ function speechRecordControls(m,r){
 async function confirmSpeechAnalysis(meetingId,recordId){
   const m=meeting(meetingId),r=m?.recordings.find(x=>x.id===recordId);if(!r||m.status==='closed')return;
   if(activeRecorder){toast('ابتدا ضبط را پایان دهید.');return;}
-  if(!isSpeechAdmin()){toast('برای تحلیل صدا با مدیر فضای کاری تماس بگیرید.');return;}
+  if(!await ensureSpeechAccess()){toast(speechReadiness());return;}
   try{speechStatus=await speechRequest('/status');}catch{toast('ارتباط با سرور پردازش برقرار نشد.');return;}
-  if(!speechStatus.configured){toast('سرویس آماده نیست؛ تنظیمات مدیر را بررسی کنید.');return;}
+  if(!speechStatus.configured){toast('سرویس پردازش موقتاً آماده نیست.');return;}
   modal('ارسال صدای جلسه برای تحلیل',`<p>فایل انتخاب‌شده برای تبدیل گفتار فارسی و تفکیک گوینده‌ها به Speechmatics ارسال می‌شود. مصرف از سهمیه همان حساب است. نام افراد و نمونه‌های صوتی ذخیره‌شده در بخش افراد ارسال نمی‌شوند.</p><p class="faint">سرور اشوین فایل خام را نگه نمی‌دارد. نتیجه پردازش حداکثر ۲۴ ساعت برای دریافت در سرور می‌ماند. نگهداری داده در Speechmatics تابع تنظیمات و شرایط حساب شماست.</p><form id="speechConsentForm" data-meeting="${m.id}" data-record="${r.id}"><label class="checkbox-label"><input type="checkbox" required>حاضران از ارسال این فایل به Speechmatics مطلع‌اند و رضایت دارند.</label>${formActions('ارسال و شروع تحلیل')}</form>`);
 }
 function refreshAudioIfVisible(m){if(route()[0]==='meeting'&&route()[1]===m.id&&tab==='audio')for(const r of m.recordings){const node=document.getElementById('speech-record-'+r.id);if(node)node.innerHTML=speechRecordControls(m,r);}}
 async function submitSpeech(m,r){
-  if(!isSpeechAdmin()){toast('برای تحلیل صدا با مدیر فضای کاری تماس بگیرید.');return;}
+  if(!await ensureSpeechAccess()){toast(speechReadiness());return;}
   if(m.status==='closed')return;
   if(r.processing&&['processing','done'].includes(r.processing.status)){pollSpeech(m,r);return;}
   if(r.processing?.status==='failed')r.processing=null;
@@ -96,16 +96,13 @@ async function submitSpeech(m,r){
   }
 }
 async function pollSpeech(m,r){
-  if(!isSpeechAdmin()){toast('برای دریافت نتیجه، ورود مدیر لازم است.');return;}
+  if(!await ensureSpeechAccess()){toast(speechReadiness());return;}
   if(!r.processing?.id){await submitSpeech(m,r);return;}
   if(speechPollers.has(r.id))return;
-  const attempt=speechAdminAttempt;
   const poll=async()=>{
-    if(attempt!==speechAdminAttempt||!isSpeechAdmin()){speechPollers.delete(r.id);return;}
     let retry=false;
     try{
       const data=await speechRequest('/jobs/'+r.processing.id);
-      if(attempt!==speechAdminAttempt||!isSpeechAdmin())return;
       r.processing={...r.processing,...data};save();refreshAudioIfVisible(m);
       if(data.status==='done')toast('متن جلسه و برچسب گوینده‌ها آماده بازبینی است.');
       retry=data.status==='processing'||data.status==='submitting';
@@ -128,22 +125,18 @@ function showMeetingUpload(m){
 document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-speech]');if(!button)return;
   const m=meeting(button.dataset.meeting),r=m?.recordings.find(x=>x.id===button.dataset.record);
-  if(button.dataset.speech==='logout'){forgetSpeechAdmin();location.hash='dashboard';render();toast('از مدیریت خارج شدید.');return;}
-  if(button.dataset.speech==='refresh'){await loadSpeechStatus();return;}
+  if(button.dataset.speech==='refresh'){speechAccessState='unknown';await ensureSpeechAccess();return;}
   if(button.dataset.speech==='upload'&&m)showMeetingUpload(m);
   if(button.dataset.speech==='analyze'&&r)await confirmSpeechAnalysis(m.id,r.id);
   if(button.dataset.speech==='resume'&&r)await pollSpeech(m,r);
   if(button.dataset.speech==='review'&&r)reviewSpeech(m,r);
 });
 document.addEventListener('submit',async event=>{
-  const form=event.target;if(!['speechAccessForm','speechProviderForm','speechConsentForm','speechImportForm','meetingAudioForm'].includes(form.id))return;
+  const form=event.target;if(!['realMeetingUploadForm','speechConsentForm','speechImportForm','meetingAudioForm'].includes(form.id))return;
   event.preventDefault();const data=new FormData(form);const button=form.querySelector('[type="submit"]');if(button)button.disabled=true;
   try{
-    if(form.id==='speechAccessForm'){
-      const token=String(data.get('accessCode')||'').trim();if(!await verifySpeechAdmin(token))return;form.reset();location.hash='processing';render();toast('ورود مدیر تأیید شد.');await loadSpeechStatus();
-    }else if(form.id==='speechProviderForm'){
-      if(!isSpeechAdmin())throw new Error('برای تغییر تنظیمات، ابتدا به‌عنوان مدیر وارد شوید.');
-      await speechRequest('/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({apiKey:String(data.get('apiKey')||'').trim()})});form.reset();toast('کلید بررسی و فقط روی سرور ذخیره شد.');await loadSpeechStatus();
+    if(form.id==='realMeetingUploadForm'){
+      await createRealMeeting(data.get('audio'),String(data.get('title')||''),data.get('consent')==='on');
     }else if(form.id==='speechConsentForm'){
       const m=meeting(form.dataset.meeting),r=m?.recordings.find(x=>x.id===form.dataset.record);$('#dialog').close();if(r)await submitSpeech(m,r);
     }else if(form.id==='meetingAudioForm'){
@@ -159,6 +152,6 @@ document.addEventListener('submit',async event=>{
       m.transcript.push(...added);for(const t of added)if(t.speaker&&!m.people.includes(t.speaker))m.people.push(t.speaker);
       r.importedJobId=r.processing.id;m.speechSpeakerCount=result.speakerCount;save();$('#dialog').close();tab='transcript';render();toast('متن و نام‌های تأییدشده به جلسه اضافه شد.');
     }
-  }catch(error){toast(error.message);const message=$('#speechSetupMessage');if(message)message.textContent=error.message;}
+  }catch(error){toast(error.message);const message=$('#speechUploadMessage');if(message)message.textContent=error.message;}
   finally{if(button?.isConnected)button.disabled=false;}
 });
