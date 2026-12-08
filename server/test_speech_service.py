@@ -1,4 +1,5 @@
 import hashlib
+import errno
 import http.client
 import io
 import json
@@ -227,7 +228,49 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 'incomplete')
         self.assertEqual(self.service.db.execute('SELECT status FROM jobs').fetchone()[0], 'failed')
 
-    def test_32_mib_streams_through_http_and_provider_without_buffering(self):
+    def test_provider_starts_only_after_complete_receive_and_temporary_file_is_closed(self):
+        self.configure()
+        source = io.BytesIO(b'a' * (512*1024+1))
+        observed = {}
+        def provider(method, path, body=None, content_type=None, key=None):
+            self.assertEqual(source.tell(), 512*1024+1, 'provider must not start during browser upload')
+            observed['file'] = body.audio.stream
+            self.assertFalse(observed['file'].closed)
+            received = sum(len(chunk) for chunk in body)
+            self.assertGreater(received, 512*1024+1)
+            return {'id':'staged-complete-job'}
+        self.service.provider = provider
+        result = self.service.submit(AudioSource(source, 512*1024+1), 'test.wav', 'staged-source-test')
+        self.assertEqual(result['status'], 'processing')
+        self.assertTrue(observed['file'].closed)
+
+    def test_provider_failure_closes_temporary_file(self):
+        self.configure()
+        observed = {}
+        def provider(method, path, body=None, content_type=None, key=None):
+            observed['file'] = body.audio.stream
+            raise ServiceError(502, 'provider_test_failure', 'test failure')
+        self.service.provider = provider
+        with self.assertRaises(ServiceError):
+            self.service.submit(b'audio', 'test.wav', 'staged-failure-test')
+        self.assertTrue(observed['file'].closed)
+        self.assertEqual(self.service.db.execute('SELECT status FROM jobs').fetchone()[0], 'failed')
+
+    def test_disk_full_and_client_disconnect_are_distinct(self):
+        self.configure()
+        with patch('speech_service.tempfile.TemporaryFile', side_effect=OSError(errno.ENOSPC, 'test disk full')):
+            with self.assertRaises(ServiceError) as disk:
+                self.service.submit(b'audio', 'test.wav', 'disk-full-test-123')
+        self.assertEqual(disk.exception.code, 'upload_storage')
+        class Disconnected:
+            def read(self, size):
+                raise ConnectionResetError(errno.ECONNRESET, 'test disconnect')
+        with self.assertRaises(ServiceError) as network:
+            self.service.submit(AudioSource(Disconnected(), 1000), 'test.wav', 'disconnect-test-123')
+        self.assertEqual(network.exception.code, 'upload_interrupted')
+        self.assertEqual(self.service.db.execute("SELECT COUNT(*) FROM jobs WHERE status='failed'").fetchone()[0], 2)
+
+    def test_32_mib_streams_through_http_and_provider_without_full_memory_buffer(self):
         self.configure()
         self.service.provider = self.service.provider_request
         size = 32 * 1024 * 1024

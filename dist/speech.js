@@ -85,7 +85,7 @@ function processingBanner(m){
 function speechRecordControls(m,r){
   const job=r.processing;
   const status=job?.status;
-  const messages={submitting:Number.isFinite(job?.uploadProgress)?job.uploadProgress===100?'فایل ارسال شد؛ در انتظار پذیرش پردازش…':'در حال ارسال فایل · '+fa(job.uploadProgress)+'٪':'در حال ارسال…',processing:'در حال تبدیل و تفکیک گوینده‌ها…',done:'تحلیل آماده بازبینی است.',failed:job?.error||'پردازش کامل نشد.'};
+  const messages={submitting:job?.error||(Number.isFinite(job?.uploadProgress)?job.uploadProgress===100?'ارسال اولیه کامل شد؛ در حال آماده‌سازی پردازش…':'در حال ارسال فایل · '+fa(job.uploadProgress)+'٪':'در حال ارسال…'),processing:'در حال تبدیل و تفکیک گوینده‌ها…',done:'تحلیل آماده بازبینی است.',failed:job?.error||'پردازش کامل نشد.'};
   const imported=r.importedJobId&&r.importedJobId===job?.id;
   return `<div class="speech-record-controls"><span class="faint" role="status">${esc(imported?'متن این فایل به جلسه اضافه شده است.':messages[status]||'متن این فایل هنوز پردازش نشده است.')}</span>${m.status==='closed'?'<span class="faint">برای افزودن متن، صورت‌جلسه را بازگشایی کنید.</span>':imported?'':status==='done'?`<button class="primary small" data-speech="review" data-meeting="${m.id}" data-record="${r.id}">بازبینی و افزودن متن</button>`:status==='processing'||status==='submitting'?`<button class="secondary small" data-speech="resume" data-meeting="${m.id}" data-record="${r.id}">بررسی وضعیت</button>`:`<button class="secondary small" data-speech="analyze" data-meeting="${m.id}" data-record="${r.id}">${icon('mic')} تحلیل فارسی</button>`}</div>`;
 }
@@ -95,7 +95,7 @@ async function confirmSpeechAnalysis(meetingId,recordId){
   if(!await ensureSpeechAccess()){toast(speechReadiness());return;}
   try{speechStatus=await speechRequest('/status');}catch{toast('ارتباط با سرور پردازش برقرار نشد.');return;}
   if(!speechStatus.configured){toast('سرویس پردازش موقتاً آماده نیست.');return;}
-  modal('ارسال صدای جلسه برای تحلیل',`<p>فایل انتخاب‌شده برای تبدیل گفتار فارسی و تفکیک گوینده‌ها به Speechmatics ارسال می‌شود. مصرف از سهمیه همان حساب است. نام افراد و نمونه‌های صوتی ذخیره‌شده در بخش افراد ارسال نمی‌شوند.</p><p class="faint">سرور اشوین فایل خام را نگه نمی‌دارد. نتیجه پردازش حداکثر ۲۴ ساعت برای دریافت در سرور می‌ماند. نگهداری داده در Speechmatics تابع تنظیمات و شرایط حساب شماست.</p><form id="speechConsentForm" data-meeting="${m.id}" data-record="${r.id}"><label class="checkbox-label"><input type="checkbox" required>حاضران از ارسال این فایل به Speechmatics مطلع‌اند و رضایت دارند.</label>${formActions('ارسال و شروع تحلیل')}</form>`);
+  modal('ارسال صدای جلسه برای تحلیل',`<p>فایل انتخاب‌شده برای تبدیل گفتار فارسی و تفکیک گوینده‌ها به Speechmatics ارسال می‌شود. مصرف از سهمیه همان حساب است. نام افراد و نمونه‌های صوتی ذخیره‌شده در بخش افراد ارسال نمی‌شوند.</p><p class="faint">فایل صوتی فقط تا پایان ارسال به پردازشگر، به‌صورت موقت روی سرور می‌ماند و سپس پاک می‌شود. نتیجه پردازش حداکثر ۲۴ ساعت برای دریافت در سرور می‌ماند. نگهداری داده در Speechmatics تابع تنظیمات و شرایط حساب شماست.</p><form id="speechConsentForm" data-meeting="${m.id}" data-record="${r.id}"><label class="checkbox-label"><input type="checkbox" required>حاضران از ارسال این فایل به Speechmatics مطلع‌اند و رضایت دارند.</label>${formActions('ارسال و شروع تحلیل')}</form>`);
 }
 function refreshAudioIfVisible(m){if(route()[0]==='meeting'&&route()[1]===m.id&&tab==='audio')for(const r of m.recordings){const node=document.getElementById('speech-record-'+r.id);if(node)node.innerHTML=speechRecordControls(m,r);}}
 async function submitSpeech(m,r){

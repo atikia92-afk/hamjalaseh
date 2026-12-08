@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Single-workspace Speechmatics proxy. No speaker recognition or voiceprints."""
 import hashlib
+import errno
 import hmac
 import io
 import json
@@ -9,6 +10,7 @@ import os
 import re
 import secrets
 import sqlite3
+import tempfile
 import threading
 import time
 import urllib.error
@@ -170,6 +172,7 @@ class SpeechService:
             self.failures.pop(address, None)
 
     def provider_request(self, method, path, body=None, content_type=None, key=None):
+        started = time.monotonic()
         headers = {"Authorization": "Bearer " + (key or self.api_key()), "Accept": "application/json"}
         if content_type:
             headers["Content-Type"] = content_type
@@ -190,7 +193,12 @@ class SpeechService:
             if error.code == 413:
                 raise ServiceError(413, 'provider_file_size', 'سرویس پردازش حجم فایل را نپذیرفت؛ برای ارسال مستقیم، فایل باید کمتر از ۱ گیگابایت باشد.') from None
             raise ServiceError(502, "provider_error", "سرویس پردازش درخواست را نپذیرفت؛ فایل و حساب سرویس را بررسی کنید.") from None
-        except (OSError, urllib.error.URLError, TimeoutError, ValueError):
+        except (OSError, urllib.error.URLError, TimeoutError, ValueError) as error:
+            cause = getattr(error, 'reason', error)
+            # Operational diagnostics only: never URLs, credentials, bodies or transcript text.
+            print(json.dumps({'event':'provider_transport_error', 'type':type(error).__name__,
+                              'cause':type(cause).__name__, 'errno':getattr(cause, 'errno', None),
+                              'elapsed_seconds':round(time.monotonic()-started, 1)}), flush=True)
             raise ServiceError(502, "provider_unavailable", "ارتباط با سرویس پردازش برقرار نشد.") from None
 
     def configure(self, key):
@@ -249,9 +257,16 @@ class SpeechService:
         prefix = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"config\"\r\n\r\n".encode()
                    + json.dumps(config).encode() + f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"data_file\"; filename=\"meeting.{extension}\"\r\nContent-Type: application/octet-stream\r\n\r\n".encode()
                    )
-        payload = MultipartAudio(prefix, source, f"\r\n--{boundary}--\r\n".encode())
         try:
-            result = self.provider("POST", "/jobs", payload, "multipart/form-data; boundary=" + boundary)
+            # Complete the browser upload before starting the provider's HTTP request.
+            # This keeps slow client connections out of the provider upload deadline.
+            # TemporaryFile is private and is removed on success, failure and disconnect.
+            with tempfile.TemporaryFile(mode='w+b') as staged:
+                for chunk in source.chunks():
+                    staged.write(chunk)
+                staged.seek(0)
+                payload = MultipartAudio(prefix, AudioSource(staged, source.length), f"\r\n--{boundary}--\r\n".encode())
+                result = self.provider("POST", "/jobs", payload, "multipart/form-data; boundary=" + boundary)
             provider_id = result.get("id", "")
             if not isinstance(provider_id, str) or not JOB_ID.fullmatch(provider_id):
                 raise ServiceError(502, "invalid_job", "سرویس شناسه پردازش معتبر برنگرداند.")
@@ -259,11 +274,17 @@ class SpeechService:
                 self.db.execute("UPDATE jobs SET provider_id=?,status='processing',updated=? WHERE id=?",
                                 (provider_id, time.time(), identifier))
                 self.db.commit()
-        except ServiceError as error:
+        except (ServiceError, OSError) as failure:
+            if isinstance(failure, ServiceError):
+                error = failure
+            elif getattr(failure, 'errno', None) in (errno.ENOSPC, errno.EDQUOT, errno.EACCES):
+                error = ServiceError(507, 'upload_storage', 'فضای موقت سرور برای دریافت فایل کافی نیست؛ دوباره تلاش کنید.')
+            else:
+                error = ServiceError(408, 'upload_interrupted', 'دریافت فایل از مرورگر قطع شد؛ اتصال اینترنت را بررسی و دوباره ارسال کنید.')
             with self.lock:
                 self.db.execute("UPDATE jobs SET status='failed',error=? WHERE id=?", (error.message, identifier))
                 self.db.commit()
-            raise
+            raise error from None
         with self.lock:
             return self.public_job(self.db.execute("SELECT * FROM jobs WHERE id=?", (identifier,)).fetchone())
 
