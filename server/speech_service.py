@@ -117,6 +117,7 @@ class SpeechService:
         self.lock = threading.RLock()
         self.submit_lock = threading.Lock()
         self.minutes_lock = threading.Lock()
+        self.workflow_lock = threading.Lock()
         self.provider = provider or self.provider_request
         self.daily_limit = daily_limit
         self.failures = {}
@@ -127,6 +128,9 @@ class SpeechService:
             status TEXT, provider_id TEXT, result TEXT, error TEXT)""")
         self.db.execute("CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, expires REAL)")
         self.db.execute('CREATE TABLE IF NOT EXISTS minutes_reports (job_id TEXT PRIMARY KEY, source_digest TEXT, report TEXT, created REAL)')
+        self.db.execute('CREATE TABLE IF NOT EXISTS meeting_workflows (job_id TEXT PRIMARY KEY)')
+        self.db.execute('CREATE TABLE IF NOT EXISTS minutes_tasks (job_id TEXT PRIMARY KEY, status TEXT, updated REAL, error_code TEXT, error TEXT)')
+        self.db.execute("UPDATE minutes_tasks SET status='queued' WHERE status='running'")
         self.db.execute("UPDATE jobs SET status='failed', error=? WHERE status='submitting'",
                         ("ارسال قبلی کامل نشد؛ وضعیت آن را در حساب Speechmatics بررسی کنید.",))
         self.db.commit()
@@ -221,6 +225,8 @@ class SpeechService:
     def cleanup(self):
         self.db.execute("DELETE FROM jobs WHERE created < ?", (time.time() - 86400,))
         self.db.execute('DELETE FROM minutes_reports WHERE job_id NOT IN (SELECT id FROM jobs)')
+        self.db.execute('DELETE FROM meeting_workflows WHERE job_id NOT IN (SELECT id FROM jobs)')
+        self.db.execute('DELETE FROM minutes_tasks WHERE job_id NOT IN (SELECT id FROM jobs)')
         self.db.commit()
 
     @staticmethod
@@ -230,7 +236,7 @@ class SpeechService:
             output["result"] = json.loads(row["result"])
         return output
 
-    def submit(self, audio, filename, request_id):
+    def submit(self, audio, filename, request_id, auto_minutes=False):
         if not isinstance(request_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{8,100}", request_id):
             raise ServiceError(400, "request_id", "شناسه درخواست معتبر نیست.")
         extension = filename.lower().rsplit(".", 1)[-1]
@@ -253,6 +259,8 @@ class SpeechService:
             now = time.time()
             self.db.execute("INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)",
                             (identifier, request_id, now, now, "submitting", None, None, None))
+            if auto_minutes:
+                self.db.execute('INSERT INTO meeting_workflows VALUES (?)',(identifier,))
             self.db.commit()
         boundary = "ashvin-" + uuid.uuid4().hex
         config = {"type": "transcription", "transcription_config": {
@@ -291,6 +299,87 @@ class SpeechService:
             raise error from None
         with self.lock:
             return self.public_job(self.db.execute("SELECT * FROM jobs WHERE id=?", (identifier,)).fetchone())
+
+    def enqueue_minutes(self, identifier, retry=False):
+        with self.lock:
+            if self.db.execute('SELECT 1 FROM minutes_reports WHERE job_id=?',(identifier,)).fetchone():
+                return
+            task=self.db.execute('SELECT status FROM minutes_tasks WHERE job_id=?',(identifier,)).fetchone()
+            if task and (not retry or task['status'] in ('queued','running')):
+                return
+            ready=minutes_configured(self.directory)
+            self.db.execute('INSERT OR REPLACE INTO minutes_tasks VALUES (?,?,?,?,?)',
+                (identifier,'queued' if ready else 'blocked',time.time(),None if ready else 'minutes_not_configured',
+                 None if ready else 'متن جلسه آماده است؛ تهیه خودکار صورت‌جلسه منتظر فعال‌سازی مدل تحلیل متن توسط مدیر است.'))
+            self.db.commit()
+
+    def minutes_response(self, identifier, generate=False):
+        try:
+            return 200,self.get_minutes(identifier)
+        except ServiceError as error:
+            if error.code!='minutes_missing':
+                raise
+        if generate:
+            self.enqueue_minutes(identifier,retry=True)
+        with self.lock:
+            task=self.db.execute('SELECT * FROM minutes_tasks WHERE job_id=?',(identifier,)).fetchone()
+        if not task:
+            raise ServiceError(404,'minutes_missing','هنوز پیش‌نویس هوشمند برای این فایل آماده نشده است.')
+        if task['status'] in ('queued','running'):
+            return 202,{'sourceJobId':identifier,'status':task['status'],
+                        'message':'در حال تهیه صورت‌جلسه…' if task['status']=='running' else 'متن آماده است؛ صورت‌جلسه در صف تهیه است.'}
+        raise ServiceError(503 if task['status']=='blocked' else 502,task['error_code'] or 'minutes_failed',
+                           task['error'] or 'تهیه صورت‌جلسه کامل نشد؛ دوباره تلاش کنید.')
+
+    def process_workflows_once(self):
+        if not self.workflow_lock.acquire(blocking=False):
+            return
+        try:
+            with self.lock:
+                self.cleanup()
+                jobs=self.db.execute("SELECT jobs.id FROM jobs JOIN meeting_workflows ON jobs.id=job_id WHERE status IN ('processing','done')").fetchall()
+            for job in jobs:
+                try:
+                    value=self.poll(job['id'])
+                    if value['status']=='done' and value.get('result',{}).get('segments'):
+                        self.enqueue_minutes(job['id'])
+                except ServiceError:
+                    pass
+            with self.lock:
+                if minutes_configured(self.directory):
+                    self.db.execute("UPDATE minutes_tasks SET status='queued',error_code=NULL,error=NULL WHERE status='blocked'")
+                task=self.db.execute("SELECT job_id FROM minutes_tasks WHERE status='queued' ORDER BY updated LIMIT 1").fetchone()
+                if not task:
+                    self.db.commit()
+                    return
+                self.db.execute("UPDATE minutes_tasks SET status='running',updated=? WHERE job_id=?",(time.time(),task['job_id']))
+                self.db.commit()
+            try:
+                self.get_minutes(task['job_id'],generate=True)
+                status,code,message='done',None,None
+            except ServiceError as error:
+                status='blocked' if error.code=='minutes_not_configured' else 'failed'
+                code,message=error.code,error.message
+            except Exception:
+                status,code,message='failed','minutes_failed','تهیه صورت‌جلسه کامل نشد؛ دوباره تلاش کنید.'
+            with self.lock:
+                self.db.execute('UPDATE minutes_tasks SET status=?,updated=?,error_code=?,error=? WHERE job_id=?',
+                                (status,time.time(),code,message,task['job_id']))
+                self.db.commit()
+        finally:
+            self.workflow_lock.release()
+
+    def start_workflow_worker(self):
+        stop=threading.Event()
+        def run():
+            while not stop.is_set():
+                try:
+                    self.process_workflows_once()
+                except Exception:
+                    print('{"event":"workflow_worker_error"}',flush=True)
+                stop.wait(4)
+        threading.Thread(target=run,daemon=True,name='ashvin-minutes').start()
+        return stop
 
     def get_minutes(self, identifier, generate=False):
         job=self.poll(identifier)
@@ -362,7 +451,7 @@ def handler_for(service, allowed_origins):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Access-Control-Allow-Credentials", "true")
                 self.send_header("Vary", "Origin")
-                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Audio-Filename, X-Request-ID")
+                self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Audio-Filename, X-Request-ID, X-Ashvin-Auto-Minutes")
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             for name, value in (headers or {}).items():
                 self.send_header(name, value)
@@ -452,11 +541,13 @@ def handler_for(service, allowed_origins):
                     "audio/ogg", "audio/flac", "audio/x-flac", "video/mp4", "video/webm", "application/octet-stream"}:
                     raise ServiceError(415, "audio_type", "قالب فایل صوتی پشتیبانی نمی‌شود.")
                 audio = self.audio_body()
-                return self.reply(202, service.submit(audio, self.headers.get("X-Audio-Filename", ""), self.headers.get("X-Request-ID", "")))
+                return self.reply(202, service.submit(audio, self.headers.get("X-Audio-Filename", ""), self.headers.get("X-Request-ID", ""),
+                                                       auto_minutes=self.headers.get('X-Ashvin-Auto-Minutes')=='1'))
             if self.command == "GET" and re.fullmatch(r"/jobs/[a-f0-9-]{36}", route):
                 return self.reply(200, service.poll(route.rsplit("/", 1)[-1]))
             if self.command in ('GET','POST') and re.fullmatch(r'/jobs/[a-f0-9-]{36}/minutes',route):
-                return self.reply(200,service.get_minutes(route.split('/')[2],generate=self.command=='POST'))
+                status,value=service.minutes_response(route.split('/')[2],generate=self.command=='POST')
+                return self.reply(status,value)
             raise ServiceError(404, "not_found", "مسیر پیدا نشد.")
 
         def handle_request(self):
@@ -477,5 +568,6 @@ def handler_for(service, allowed_origins):
 if __name__ == "__main__":
     access_hash = Path(os.environ.get("ASHVIN_ACCESS_HASH_FILE", "/etc/ashvin/access.sha256")).read_text().strip()
     service = SpeechService(os.environ.get("ASHVIN_STATE_DIR", "/var/lib/ashvin"), access_hash)
+    service.start_workflow_worker()
     origins = set(os.environ.get("ASHVIN_ORIGINS", "https://ashvin.atiekiaee.ir").split(","))
     ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("ASHVIN_PORT", "8766"))), handler_for(service, origins)).serve_forever()

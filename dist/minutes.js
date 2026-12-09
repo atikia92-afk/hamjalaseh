@@ -1,5 +1,12 @@
 'use strict';
 const minutesLoads=new Map();
+const minutesPollers=new Map();
+function refreshWorkflowBanner(m){const n=document.getElementById('meetingWorkflow');if(n?.dataset.meeting===m.id)n.innerHTML='<div>'+minutesWorkflowContent(m)+'</div>';}
+function minutesWorkflowContent(m){const r=[...m.recordings].reverse().find(r=>r.autoMinutes);if(!r)return '';const status=r.processing?.status;const ready=m.minutesDraft?.sourceJobId===r.processing?.id;const text=ready?'صورت‌جلسه آماده بازبینی و دریافت است.':status==='done'?(m.minutesWorkflow?.message||'متن آماده است؛ تهیه صورت‌جلسه ادامه دارد.'):status==='failed'?(r.processing.error||'پردازش کامل نشد؛ از بخش ضبط و صدا دوباره تلاش کنید.'):status==='processing'?'در حال تبدیل گفتار فارسی و تفکیک گوینده‌ها…':status==='submitting'?'در حال ارسال فایل جلسه…':'صدا ذخیره شده و منتظر شروع پردازش است.';return `<strong>از جلسه تا صورت‌جلسه</strong><p role="status">${esc(text)}</p><p class="faint">۱. دریافت صدا · ۲. تبدیل گفتار · ۳. معرفی گوینده‌ها با تأیید شما · ۴. دریافت صورت‌جلسه</p>${status==='done'?minutesOpenButton(m):''}`;}
+function minutesWorkflowBanner(m){return m&&!m.sample&&m.recordings.some(r=>r.autoMinutes)?`<div id="meetingWorkflow" data-meeting="${m.id}" class="processing-banner"><div>${minutesWorkflowContent(m)}</div></div>`:'';}
+function scheduleMinutesPoll(m,delay=4000){if(minutesPollers.has(m.id))return;minutesPollers.set(m.id,setTimeout(()=>{minutesPollers.delete(m.id);loadMinutes(m,false,true);},delay));}
+function followAutomaticMinutes(m,r){if(r.autoMinutes&&r.processing?.status==='done')loadMinutes(m,false,true);}
+function resumeMeetingWorkflows(m){if(!m||m.sample)return;setTimeout(()=>{for(const r of m.recordings){if(!r.autoMinutes)continue;if(['submitting','processing'].includes(r.processing?.status)&&!speechPollers.has(r.id))pollSpeech(m,r);if(r.processing?.status==='done'&&!m.minutesDraft&&!minutesLoads.has(m.id))followAutomaticMinutes(m,r);}},0);}
 function minutesOpenButton(m){return !m.sample&&minutesRecording(m)?`<button class="primary small" data-minutes="open" data-meeting="${m.id}">مشاهده و تهیه صورت‌جلسه</button>`:'';}
 function minutesGenerationReady(){return typeof speechStatus!=='undefined'&&speechStatus?.minutesConfigured===true;}
 function minutesRecording(m){return [...m.recordings].reverse().find(r=>r.processing?.status==='done'&&r.processing.result?.segments?.length);}
@@ -10,11 +17,31 @@ function minutesPanel(m){if(m.sample||!minutesRecording(m))return '';if(m.minute
 function minutesPanelContent(m){
  const buttons=m.status!=='closed'?`<button class="primary small" data-minutes="apply" data-meeting="${m.id}">افزودن به متن صورت‌جلسه</button><button class="secondary small" data-minutes="actions" data-meeting="${m.id}">افزودن اقدامات به پیگیری‌ها</button>`:'';
  if(m.minutesDraft)return `<div class="section-heading"><h2>پیش‌نویس صورت‌جلسه آماده است</h2></div><p class="faint">متن زیر از گفت‌وگوی همین فایل تهیه شده است. پس از بازبینی، آن را به متن جلسه اضافه کنید یا خروجی بگیرید.</p><div class="form-actions">${buttons}<button class="secondary small" data-minutes="export" data-meeting="${m.id}">دریافت صورت‌جلسه مرتب</button></div>${minutesReportHtml(m)}`;
+ if(minutesLoads.get(m.id)?.busy||minutesLoads.get(m.id)?.waiting)return `<h3>صورت‌جلسه خودکار</h3><p role="status">${esc(minutesLoads.get(m.id).message)}</p><p class="faint">تهیه گزارش در حال انجام است. معرفی گوینده‌ها مانند قبل در دسترس است و نام‌های تأییدشده روی خروجی نمایش داده می‌شوند.</p>`;
  const ready=minutesGenerationReady(),busy=minutesLoads.get(m.id)?.busy;
  return `<h3>تهیه صورت‌جلسه از گفت‌وگوها</h3><p role="status">${esc(minutesLoads.get(m.id)?.message||'در حال دریافت پیش‌نویس آماده…')}</p><div class="form-actions"><button class="secondary small" data-minutes="load" data-meeting="${m.id}" ${busy?'disabled':''}>دریافت پیش‌نویس آماده</button>${m.status!=='closed'?`<button class="primary small" data-minutes="generate" data-meeting="${m.id}" ${!ready||busy?'disabled':''}>${ready?'تولید صورت‌جلسه از متن':'تولید خودکار هنوز فعال نیست'}</button>`:''}</div><p class="faint">${ready?'تولید تازه، متن این فایل را برای تحلیل به OpenAI می‌فرستد.':'تبدیل صدا و معرفی گوینده‌ها آماده است. تولید خودکار صورت‌جلسه به فعال‌سازی سرویس تحلیل متن توسط مدیر نیاز دارد؛ پیش‌نویس‌هایی که قبلاً آماده شده‌اند همچنان قابل دریافت‌اند.'}</p>`;
 }
-function refreshMinutesPanel(m){const n=document.getElementById('minutesIntelligence');if(n?.dataset.meeting===m.id)n.innerHTML=minutesPanelContent(m);}
-async function loadMinutes(m,generate=false,force=false){if(m.minutesDraft||minutesLoads.get(m.id)?.busy||(!force&&minutesLoads.has(m.id)))return;const r=minutesRecording(m);if(!r)return;minutesLoads.set(m.id,{busy:true,message:generate?'در حال دسته‌بندی و تحلیل متن…':'در حال دریافت پیش‌نویس…'});refreshMinutesPanel(m);try{const d=await speechRequest('/jobs/'+r.processing.id+'/minutes',{method:generate?'POST':'GET'});if(d.sourceJobId!==r.processing.id)throw new Error('این پیش‌نویس مربوط به فایل فعلی نیست.');m.minutesDraft=d;save();minutesLoads.set(m.id,{message:''});}catch(e){minutesLoads.set(m.id,{message:e.code==='minutes_missing'?'هنوز پیش‌نویسی برای این فایل آماده نشده است.':e.message});try{speechStatus=await speechRequest('/status');}catch{}}refreshMinutesPanel(m);}
+function refreshMinutesPanel(m){const n=document.getElementById('minutesIntelligence');if(n?.dataset.meeting===m.id)n.innerHTML=minutesPanelContent(m);refreshWorkflowBanner(m);}
+async function loadMinutes(m,generate=false,force=false){
+ const r=minutesRecording(m);if(!r)return;
+ if(m.minutesDraft?.sourceJobId===r.processing.id||minutesLoads.get(m.id)?.busy||(!force&&minutesLoads.has(m.id)))return;
+ minutesLoads.set(m.id,{busy:true,message:generate?'در حال دسته‌بندی و تحلیل متن…':'در حال دریافت پیش‌نویس…'});refreshMinutesPanel(m);
+ try{
+  let d;
+  try{d=await speechRequest('/jobs/'+r.processing.id+'/minutes',{method:generate?'POST':'GET'});}
+  catch(e){if(e.code==='minutes_missing'&&r.autoMinutes)d=await speechRequest('/jobs/'+r.processing.id+'/minutes',{method:'POST'});else throw e;}
+  if(d.sourceJobId!==r.processing.id)throw new Error('این پیش‌نویس مربوط به فایل فعلی نیست.');
+  if(['queued','running'].includes(d.status)){m.minutesWorkflow={status:d.status,message:d.message};minutesLoads.set(m.id,{message:d.message,waiting:true});scheduleMinutesPoll(m);}
+  else{
+   if(!Array.isArray(d.topics)||!Array.isArray(d.actions))throw new Error('پیش‌نویس دریافتی کامل نیست.');
+   if(minutesRecording(m)?.processing.id!==r.processing.id)return;
+   m.minutesDraft=d;m.minutesWorkflow={status:'done',message:'صورت‌جلسه آماده بازبینی و دریافت است.'};minutesLoads.set(m.id,{message:''});
+   if(minutesPollers.has(m.id)){clearTimeout(minutesPollers.get(m.id));minutesPollers.delete(m.id);}
+  }
+  save();
+ }catch(e){const message=e.code==='minutes_missing'?'هنوز پیش‌نویسی برای این فایل آماده نشده است.':e.message;minutesLoads.set(m.id,{message});m.minutesWorkflow={status:e.code==='minutes_not_configured'?'blocked':'failed',message};save();try{speechStatus=await speechRequest('/status');}catch{}if(r.autoMinutes&&(!e.code||['minutes_not_configured','minutes_busy'].includes(e.code)))scheduleMinutesPoll(m,30000);}
+ refreshMinutesPanel(m);
+}
 function minutesPlainText(m){const d=m.minutesDraft;return [d.title,'پیش‌نویس برای بازبینی',d.summary,'محورهای گفت‌وگو',...d.topics.map(x=>x.title+'\n'+x.summary),'تصمیم‌ها و پیشنهادها',...d.decisions.map(x=>(x.status==='agreed'?'توافق: ':'پیشنهاد: ')+x.text),'اقدامات',...d.actions.map(x=>x.text+'\n'+minutesOwner(m,x.ownerSpeaker)+' | مهلت: '+(x.dueText||'تعیین نشده')),'پرسش‌های باز',...d.openQuestions.map(x=>x.text),'ملاحظات',...d.warnings].join('\n\n');}
 function exportMinutesHtml(m){const html=`<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>${esc(m.minutesDraft.title)}</title><style>body{font:16px/2 Tahoma,sans-serif;max-width:900px;margin:40px auto;padding:24px;color:#18352e}h2,h3{color:#225749}section{border-bottom:1px solid #ddd;padding:12px 0}small,.faint{color:#626c68}.minutes-summary{white-space:pre-line}.info-strip{background:#f2f5f3;padding:16px;margin-top:20px}button{display:none}@media print{body{margin:0;font-size:12pt}section{break-inside:avoid}}</style><body><p>اشوین · وضعیت: ${m.status==='closed'?'تأییدشده در این مرورگر':'پیش‌نویس'}</p><p>حاضران معرفی‌شده: ${esc(m.people.map(nameOf).join('، ')||'هنوز معرفی نشده‌اند')}</p>${minutesReportHtml(m,false)}<p>زمان‌های ارجاع نسبت به شروع فایل صوتی هستند. تاریخ واقعی برگزاری باید توسط حاضران تأیید شود.</p></body></html>`;const url=URL.createObjectURL(new Blob(['\ufeff'+html],{type:'text/html;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='اشوین-صورت‌جلسه.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-minutes]');if(!b)return;const m=meeting(b.dataset.meeting);if(!m)return;const action=b.dataset.minutes;

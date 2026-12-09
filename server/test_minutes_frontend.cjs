@@ -18,5 +18,8 @@ const click=action=>listeners.click({target:{closest:()=>({dataset:{minutes:acti
  const previousCalls=calls;await click('generate');assert.equal(calls,previousCalls,'unconfigured generation must not make a POST request');
  sandbox.speechRequest=async path=>{if(path==='/status')return {minutesConfigured:true};const error=new Error('missing');error.code='minutes_missing';throw error;};
  await sandbox.loadMinutes(m,false,true);assert.ok(sandbox.minutesPanelContent(m).includes('تولید صورت‌جلسه از متن'));assert.equal(sandbox.minutesGenerationReady(),true);
+ let queueCalls=0;sandbox.speechRequest=async()=>{queueCalls++;return queueCalls===1?{sourceJobId:'job2',status:'running',message:'در حال تهیه صورت‌جلسه'}:{...result,sourceJobId:'job2'};};
+ await sandbox.loadMinutes(m,false,true);assert.equal(m.minutesDraft,undefined,'202 is progress, never a completed report');
+ await sandbox.loadMinutes(m,false,true);assert.equal(m.minutesDraft.sourceJobId,'job2');assert.equal(m.minutesWorkflow.status,'done');
  console.log('PASS: authenticated report loading, escaped content, confirmed names, preserved notes, idempotent actions, absent deadlines, closed guard and correct source file.');
 })().catch(e=>{console.error(e);process.exitCode=1});
