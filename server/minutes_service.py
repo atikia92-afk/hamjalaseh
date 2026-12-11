@@ -1,6 +1,7 @@
 """Evidence-linked Persian minutes. Credentials stay in the private state directory."""
 import hashlib
 import json
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -11,16 +12,40 @@ class MinutesError(Exception):
         super().__init__(message)
         self.code, self.status = code, status
 
+CLOUDFLARE_MODEL='@cf/google/gemma-4-26b-a4b-it'
+
+def provider_settings(config):
+    provider=config.get('provider','openai')
+    key=config.get('api_key')
+    if not isinstance(key,str) or not key.strip() or any(c.isspace() for c in key):
+        raise ValueError('Missing provider credential')
+    if provider=='cloudflare':
+        account=config.get('account_id','')
+        if not isinstance(account,str) or not re.fullmatch(r'[a-fA-F0-9]{32}',account):
+            raise ValueError('Invalid Cloudflare account ID')
+        if config.get('model',CLOUDFLARE_MODEL)!=CLOUDFLARE_MODEL or config.get('free_plan_confirmed') is not True:
+            raise ValueError('Only the selected model on the confirmed Workers Free plan is allowed')
+        return provider,f'https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1/chat/completions',CLOUDFLARE_MODEL
+    if provider=='openai':
+        return provider,'https://api.openai.com/v1/chat/completions',config.get('model','gpt-4.1-mini')
+    raise ValueError('Unsupported text provider')
+
+def load_config(directory):
+    config=json.loads((Path(directory)/'text-provider.json').read_text())
+    provider_settings(config)
+    return config
+
+def provider_name(directory):
+    try:return load_config(directory).get('provider','openai')
+    except (OSError,ValueError,TypeError,AttributeError):return None
+
 
 def source_digest(segments):
     return hashlib.sha256(json.dumps(segments, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 def configured(directory):
-    try:
-        return bool(json.loads((Path(directory)/'text-provider.json').read_text()).get('api_key'))
-    except (OSError, ValueError):
-        return False
+    return provider_name(directory) is not None
 
 
 def validate_report(data, segments):
@@ -82,7 +107,8 @@ def report_schema():
 def generate_report(directory, segments):
     if not configured(directory):
         raise MinutesError('minutes_not_configured','تولید خودکار برای جلسه‌های جدید هنوز به کلید مدل تحلیل متن روی سرور نیاز دارد.')
-    config=json.loads((Path(directory)/'text-provider.json').read_text())
+    config=load_config(directory)
+    provider,endpoint,model=provider_settings(config)
     if sum(len(s['text']) for s in segments)>180000:
         raise MinutesError('minutes_long','متن این جلسه برای تحلیل یک‌مرحله‌ای طولانی است؛ آن را به بخش‌های کوتاه‌تر تقسیم کنید.',400)
     prompt=('شما دبیر دقیق جلسه هستید. فقط با تکیه بر متن داده‌شده، صورت‌جلسه فارسی رسمی و منظم بسازید. '
@@ -92,11 +118,14 @@ def generate_report(directory, segments):
             'نام واقعی گوینده، مسئول، تاریخ یا عدد فنی را حدس نزنید. ownerSpeaker فقط برچسب گوینده است؛ در نبود مسئول یا مهلت مقدار null بدهید. '
             'مثال‌ها را به جای مصوبه ثبت نکنید. خطاهای احتمالی اصطلاحات فنی را در warnings بیاورید. '
             'خلاصه فشرده باشد و متن کامل را تکرار نکند. تمام رشته‌ها فارسی باشند، جز برچسب گوینده‌ها و اصطلاحات لازم.')
-    payload={'model':config.get('model','gpt-4.1-mini'),'temperature':0.2,'max_tokens':7000,
+    payload={'model':model,'temperature':0.2,'max_tokens':7000,
              'response_format':{'type':'json_schema','json_schema':{'name':'meeting_minutes','strict':True,'schema':report_schema()}},
              'messages':[{'role':'system','content':prompt},{'role':'user','content':json.dumps([
                  {'segmentId':i,'speaker':s['speaker'],'start':s['start'],'text':s['text']} for i,s in enumerate(segments)],ensure_ascii=False)}]}
-    request=urllib.request.Request('https://api.openai.com/v1/chat/completions',data=json.dumps(payload).encode(),
+    if provider=='cloudflare':
+        payload['max_completion_tokens']=payload.pop('max_tokens')
+        payload['store']=False
+    request=urllib.request.Request(endpoint,data=json.dumps(payload).encode(),
                                    headers={'Authorization':'Bearer '+config['api_key'],'Content-Type':'application/json'},method='POST')
     try:
         with urllib.request.urlopen(request,timeout=120) as response:
@@ -106,9 +135,12 @@ def generate_report(directory, segments):
             output=json.loads(raw)['choices'][0]
             if output.get('finish_reason')!='stop':
                 raise ValueError('Incomplete response')
-            return validate_report(json.loads(output['message']['content']),segments)
+            report=validate_report(json.loads(output['message']['content']),segments)
+            report['_provider']=provider
+            return report
     except urllib.error.HTTPError as error:
         code='minutes_quota' if error.code==429 else 'minutes_provider'
-        raise MinutesError(code,'اعتبار یا دسترسی مدل تحلیل متن را بررسی کنید؛ پیش‌نویس قبلی حفظ شده است.') from None
+        message='سهمیه رایگان یا ظرفیت کلادفلر تمام شده است؛ بعداً دوباره تلاش کنید. هیچ مدل پولی به‌صورت جایگزین استفاده نمی‌شود.' if provider=='cloudflare' and error.code==429 else 'اعتبار یا دسترسی مدل تحلیل متن را بررسی کنید؛ پیش‌نویس قبلی حفظ شده است.'
+        raise MinutesError(code,message) from None
     except (OSError,ValueError,KeyError,IndexError):
         raise MinutesError('minutes_output','خروجی تحلیل متن کامل یا معتبر نبود؛ پیش‌نویس قبلی حفظ شده است.',502) from None

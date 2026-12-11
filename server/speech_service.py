@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie, CookieError
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
-from minutes_service import configured as minutes_configured, generate_report, source_digest, validate_report, MinutesError
+from minutes_service import configured as minutes_configured, provider_name, generate_report, source_digest, validate_report, MinutesError
 
 UPLOAD_CHUNK = 256 * 1024
 PROVIDER_URL = "https://eu1.asr.api.speechmatics.com/v2"
@@ -397,7 +397,7 @@ class SpeechService:
             raise ServiceError(409,'minutes_busy','تحلیل متن دیگری در حال انجام است؛ کمی بعد دوباره تلاش کنید.')
         try:
             report=generate_report(self.directory,segments)
-            report.update(sourceJobId=identifier,generatedBy='openai',generatedAt=time.time())
+            report.update(sourceJobId=identifier,generatedBy=report.pop('_provider','openai'),generatedAt=time.time())
             with self.lock:
                 self.db.execute('INSERT OR REPLACE INTO minutes_reports VALUES (?,?,?,?)',(identifier,digest,json.dumps(report,ensure_ascii=False),time.time()))
                 self.db.commit()
@@ -489,7 +489,7 @@ def handler_for(service, allowed_origins):
             if self.command == "GET" and route == "/status":
                 return self.reply(200, {"provider": "Speechmatics", "configured": bool(service.api_key()),
                                         "maxUploadMB": None, "authRequired": True, "retentionHours": 24,
-                                        "minutesConfigured":minutes_configured(service.directory)})
+                                        "minutesConfigured":minutes_configured(service.directory),"minutesProvider":provider_name(service.directory)})
             if self.command == 'GET' and route == '/connect':
                 body = ('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8">'
                         '<meta name="viewport" content="width=device-width, initial-scale=1">'

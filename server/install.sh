@@ -8,9 +8,10 @@ install -m 0644 "$source_dir/minutes_service.py" /opt/ashvin/minutes_service.py
 install -m 0644 "$source_dir/configure_minutes.py" /opt/ashvin/configure_minutes.py
 install -m 0644 "$source_dir/test_minutes.py" /opt/ashvin/test_minutes.py
 install -m 0644 "$source_dir/test_workflow.py" /opt/ashvin/test_workflow.py
+install -m 0644 "$source_dir/test_cloudflare.py" /opt/ashvin/test_cloudflare.py
 install -m 0644 "$source_dir/speech_service.py" /opt/ashvin/speech_service.py
 install -m 0644 "$source_dir/test_speech_service.py" /opt/ashvin/test_speech_service.py
-(cd /opt/ashvin && python3 -m unittest -v test_speech_service test_minutes test_workflow)
+(cd /opt/ashvin && python3 -m unittest -v test_speech_service test_minutes test_workflow test_cloudflare)
 if [[ ! -f /etc/ashvin/access.sha256 ]]; then
   python3 - <<'PY'
 import hashlib, os, pwd, secrets
