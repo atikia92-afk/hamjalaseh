@@ -1,6 +1,21 @@
 // Run against a local llama.cpp server. Keep private inputs and outputs outside this public checkout.
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const http=require('node:http'),https=require('node:https');
+function requestLocal(endpoint,payload){
+ return new Promise((resolve,reject)=>{
+  const body=Buffer.from(JSON.stringify(payload)),transport=endpoint.protocol==='https:'?https:http;
+  const request=transport.request(endpoint,{method:'POST',headers:{'Content-Type':'application/json','Content-Length':body.length}},response=>{
+   const chunks=[];let bytes=0;
+   response.on('data',chunk=>{bytes+=chunk.length;if(bytes>8*1024*1024){request.destroy(Error('Local response exceeded 8 MiB'));return;}chunks.push(chunk);});
+   response.on('end',()=>{clearTimeout(deadline);resolve({status:response.statusCode,body:Buffer.concat(chunks).toString('utf8')});});
+   response.on('error',error=>{clearTimeout(deadline);reject(error);});
+  });
+  const deadline=setTimeout(()=>request.destroy(Error('Local inference exceeded 45 minutes')),45*60*1000);
+  request.on('error',error=>{clearTimeout(deadline);reject(error);});
+  request.end(body);
+ });
+}
 function schema(){
  const string={type:'string'},refs={type:'array',items:{type:'integer'}};
  const obj=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
@@ -48,10 +63,10 @@ async function main(){
   chat_template_kwargs:{enable_thinking:false},stream:false};
  fs.mkdirSync(path.dirname(destination),{recursive:true});
  const started=Date.now();console.log(JSON.stringify({stage:'inference_started',segments:input.segments.length,inputCharacters:input.segments.reduce((n,s)=>n+s.text.length,0),endpoint:endpoint.origin}));
- const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(45*60*1000)});
- const raw=await response.text();
+ // CPU generation may take more than fetch's independent five-minute header deadline.
+ const response=await requestLocal(endpoint,payload),raw=response.body;
  fs.writeFileSync(destination+'.raw.json',raw,{mode:0o600});
- if(!response.ok)throw Error('Local inference HTTP '+response.status+'; response saved privately');
+ if(response.status<200||response.status>=300)throw Error('Local inference HTTP '+response.status+'; response saved privately');
  const result=JSON.parse(raw),choice=result.choices?.[0];
  if(choice?.finish_reason!=='stop')throw Error('The model did not finish its report; partial output saved privately');
  const report=JSON.parse(choice.message.content);validate(report,input.segments);
@@ -62,4 +77,4 @@ async function main(){
  console.log(JSON.stringify({stage:'complete',seconds:metrics.seconds,topics:report.topics.length,actions:report.actions.length,evidenceValidated:true,output:destination}));
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={schema,validate};
+module.exports={schema,validate,requestLocal};
