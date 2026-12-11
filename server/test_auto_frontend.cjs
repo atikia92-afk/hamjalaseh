@@ -27,4 +27,16 @@ async function upload(){
  await sandbox.uploadSpeechAudio(new Blob(['test']),'test.webm','test-request2',()=>{},false);
  assert.equal(requests[1].headers['X-Ashvin-Auto-Minutes'],undefined,'local-only choice must not opt in');
 }
-(async()=>{await recording(true);await recording(false);await recording(true,false);await upload();console.log('PASS: automatic recording stop, local-only recording, failed storage preserves audio without upload, explicit upload opt-in, and unchanged attendees.');})().catch(e=>{console.error(e);process.exitCode=1});
+function workflowReadiness(){
+ const sandbox={Map,document:{addEventListener:()=>{}},esc:String};
+ vm.createContext(sandbox);vm.runInContext(fs.readFileSync(__dirname+'/../dist/minutes.js','utf8'),sandbox);
+ const m={recordings:[{autoMinutes:true,processing:{status:'submitting'}}]};
+ assert.match(sandbox.minutesWorkflowContent(m),/در حال ارسال فایل جلسه/);
+ assert.doesNotMatch(sandbox.minutesWorkflowContent(m),/آماده بازبینی و دریافت/,'an absent draft and absent job ID must never count as ready');
+ m.recordings[0].processing={id:'job1',status:'processing'};
+ m.minutesDraft={sourceJobId:'old-job'};
+ assert.match(sandbox.minutesWorkflowContent(m),/در حال تبدیل گفتار/);
+ m.minutesDraft={sourceJobId:'job1'};
+ assert.match(sandbox.minutesWorkflowContent(m),/آماده بازبینی و دریافت/);
+}
+(async()=>{await recording(true);await recording(false);await recording(true,false);await upload();workflowReadiness();console.log('PASS: automatic recording stop, local-only recording, failed storage preserves audio without upload, explicit upload opt-in, accurate workflow readiness, and unchanged attendees.');})().catch(e=>{console.error(e);process.exitCode=1});

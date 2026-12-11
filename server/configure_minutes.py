@@ -17,6 +17,7 @@ def verify_key(key,config=None):
     if provider=='cloudflare':
         payload['max_completion_tokens']=payload.pop('max_tokens')
         payload['store']=False
+        payload['chat_template_kwargs']={'enable_thinking':False}
     request=urllib.request.Request(endpoint,data=json.dumps(payload).encode(),
         headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'},method='POST')
     try:

@@ -31,6 +31,7 @@ class CloudflareTests(unittest.TestCase):
         sent=request.call_args.args[0];payload=json.loads(sent.data)
         self.assertEqual(payload['model'],CLOUDFLARE_MODEL);self.assertEqual(payload['max_completion_tokens'],7000)
         self.assertFalse(payload['store']);self.assertNotIn('max_tokens',payload)
+        self.assertEqual(payload['chat_template_kwargs'],{'enable_thinking':False})
         self.assertTrue(payload['response_format']['json_schema']['strict'])
         self.assertEqual(result['_provider'],'cloudflare');self.assertEqual(result['actions'][0]['ownerSpeaker'],'S1')
         self.assertNotIn(CONFIG['api_key'],json.dumps(result))
@@ -53,6 +54,12 @@ class CloudflareTests(unittest.TestCase):
             with self.assertRaises(MinutesError) as error:generate_report(self.directory,SEGMENTS)
         self.assertEqual(error.exception.code,'minutes_output')
 
+    def test_timeout_is_distinct_from_invalid_report(self):
+        self.configure()
+        with patch('minutes_service.urllib.request.urlopen',side_effect=TimeoutError()):
+            with self.assertRaises(MinutesError) as error:generate_report(self.directory,SEGMENTS)
+        self.assertEqual(error.exception.code,'minutes_timeout')
+
     def test_secure_setup_checks_same_cloudflare_model(self):
         class Response:
             def __enter__(self):return self
@@ -61,6 +68,7 @@ class CloudflareTests(unittest.TestCase):
         with patch('configure_minutes.urllib.request.urlopen',return_value=Response()) as request:verify_key(CONFIG['api_key'],CONFIG)
         payload=json.loads(request.call_args.args[0].data)
         self.assertEqual(payload['model'],CLOUDFLARE_MODEL)
+        self.assertEqual(payload['chat_template_kwargs'],{'enable_thinking':False})
         self.assertFalse(payload['store']);self.assertIn('api.cloudflare.com',request.call_args.args[0].full_url)
 
 if __name__=='__main__':unittest.main()
