@@ -134,6 +134,7 @@ class SpeechService:
         self.db.execute('CREATE TABLE IF NOT EXISTS meeting_workflows (job_id TEXT PRIMARY KEY)')
         self.db.execute('CREATE TABLE IF NOT EXISTS minutes_tasks (job_id TEXT PRIMARY KEY, status TEXT, updated REAL, error_code TEXT, error TEXT)')
         self.db.execute('CREATE TABLE IF NOT EXISTS minutes_progress (job_id TEXT PRIMARY KEY, message TEXT)')
+        self.db.execute('CREATE TABLE IF NOT EXISTS minutes_steps (job_id TEXT, step_key TEXT, value TEXT, PRIMARY KEY(job_id,step_key))')
         self.db.execute("UPDATE minutes_tasks SET status='queued' WHERE status='running'")
         self.db.execute("UPDATE jobs SET status='failed', error=? WHERE status='submitting'",
                         ("ارسال قبلی کامل نشد؛ وضعیت آن را در حساب Speechmatics بررسی کنید.",))
@@ -232,6 +233,7 @@ class SpeechService:
         self.db.execute('DELETE FROM meeting_workflows WHERE job_id NOT IN (SELECT id FROM jobs)')
         self.db.execute('DELETE FROM minutes_tasks WHERE job_id NOT IN (SELECT id FROM jobs)')
         self.db.execute('DELETE FROM minutes_progress WHERE job_id NOT IN (SELECT id FROM jobs)')
+        self.db.execute('DELETE FROM minutes_steps WHERE job_id NOT IN (SELECT id FROM jobs)')
         self.db.commit()
 
     @staticmethod
@@ -363,6 +365,13 @@ class SpeechService:
         with self.lock:
             self.db.execute('INSERT OR REPLACE INTO minutes_progress VALUES (?,?)',(identifier,message));self.db.commit()
 
+    def minutes_checkpoint(self,identifier,key,value):
+        with self.lock:
+            if value is None:
+                row=self.db.execute('SELECT value FROM minutes_steps WHERE job_id=? AND step_key=?',(identifier,key)).fetchone()
+                return json.loads(row['value']) if row else None
+            self.db.execute('INSERT OR REPLACE INTO minutes_steps VALUES (?,?,?)',(identifier,key,json.dumps(value,ensure_ascii=False)));self.db.commit()
+
     def minutes_response(self, identifier, generate=False):
         try:
             return 200,self.get_minutes(identifier)
@@ -448,7 +457,8 @@ class SpeechService:
         if not self.minutes_lock.acquire(blocking=False):
             raise ServiceError(409,'minutes_busy','تحلیل متن دیگری در حال انجام است؛ کمی بعد دوباره تلاش کنید.')
         try:
-            report=generate_report(self.directory,segments,progress=lambda message:self.minutes_progress(identifier,message))
+            report=generate_report(self.directory,segments,progress=lambda message:self.minutes_progress(identifier,message),
+                checkpoint=lambda key,value:self.minutes_checkpoint(identifier,key,value))
             report.update(sourceJobId=identifier,generatedBy=report.pop('_provider','openai'),generatedAt=time.time())
             with self.lock:
                 self.db.execute('INSERT OR REPLACE INTO minutes_reports VALUES (?,?,?,?)',(identifier,digest,json.dumps(report,ensure_ascii=False),time.time()))

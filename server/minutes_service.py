@@ -145,13 +145,18 @@ def request_json(config, prompt, data, schema, name='meeting_minutes'):
         raise MinutesError('minutes_output','خروجی تحلیل متن کامل یا معتبر نبود؛ پیش‌نویس قبلی حفظ شده است.',502) from None
 
 
-def generate_report(directory, segments, progress=None):
+def generate_report(directory, segments, progress=None, checkpoint=None):
     if not configured(directory):
         raise MinutesError('minutes_not_configured','تولید خودکار هنوز به فعال‌سازی مدل تحلیل متن روی سرور نیاز دارد.')
-    from minutes_pipeline import run_pipeline
+    from minutes_pipeline import run_pipeline,ReviewFailure
     config=load_config(directory)
     try:
-        report=run_pipeline(segments,lambda prompt,data,schema,name:request_json(config,prompt,data,schema,name),progress)
+        provider,endpoint,model=provider_settings(config)
+        cache=(lambda key,value:checkpoint(provider+':'+model+':'+key,value)) if checkpoint else None
+        report=run_pipeline(segments,lambda prompt,data,schema,name:request_json(config,prompt,data,schema,name),progress,cache)
+    except ReviewFailure as error:
+        print(json.dumps({'event':'minutes_review_invalid','stage':error.stage,'reason':error.reason}),flush=True)
+        raise MinutesError('minutes_review','خروجی یکی از مراحل بازبینی معتبر نبود؛ مراحل معتبر حفظ شده‌اند. دوباره تلاش کنید.',502) from None
     except (ValueError,KeyError,IndexError,TypeError):
         raise MinutesError('minutes_review','بازبینی صورت‌جلسه کامل یا معتبر نبود؛ پیش‌نویس قبلی حفظ شده است. دوباره تلاش کنید.',502) from None
     report['_provider']=config.get('provider','openai')

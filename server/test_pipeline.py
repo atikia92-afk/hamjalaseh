@@ -156,4 +156,31 @@ class PipelineTests(unittest.TestCase):
   review['actions']={'A1':review['actions']['A0']}
   with self.assertRaises(ValueError):apply_review(REPORT,review,SEGMENTS)
 
+ def test_retry_reuses_only_validated_steps_and_never_caches_a_bad_review(self):
+  cache={};calls=[];valid=False
+  def checkpoint(key,value):
+   if value is None:return copy.deepcopy(cache.get(key))
+   cache[key]=copy.deepcopy(value)
+  def complete(prompt,data,schema,name):
+   calls.append(name)
+   if name=='extract_meeting':return copy.deepcopy(REPORT)
+   if name=='compose_meeting':
+    result=copy.deepcopy(REPORT)
+    for i,t in enumerate(result['topics']):t['inventoryIds']=['T'+str(i)]
+    return result
+   result=audit()
+   if not valid:result['actions']=[]
+   return result
+  with self.assertRaises(ValueError):run_pipeline(SEGMENTS,complete,checkpoint=checkpoint)
+  before=len(calls);valid=True;result=run_pipeline(SEGMENTS,complete,checkpoint=checkpoint)
+  self.assertEqual(calls[before:],['review_meeting']);self.assertTrue(result['quality']['reviewed'])
+
+ def test_witness_text_is_taken_from_original_source_without_model_copying(self):
+  review=audit()
+  for group in ('decisions','actions','topicRevisions'):
+   for item in review[group]:item.pop('quote')
+  report,_=apply_review(REPORT,review,SEGMENTS)
+  self.assertEqual(report['actions'][0]['reviewEvidence']['quote'],SEGMENTS[2]['text'])
+  self.assertEqual(report['decisions'][0]['status'],'proposed','the full source keeps conditional language visible')
+
 if __name__=='__main__':unittest.main()

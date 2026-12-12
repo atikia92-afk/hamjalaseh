@@ -32,9 +32,12 @@ class TextJobsTests(unittest.TestCase):
   job=self.service.submit_text(self.data)
   self.service.db.execute("UPDATE minutes_tasks SET status='running' WHERE job_id=?",(job['id'],));self.service.db.commit()
   self.service.minutes_progress(job['id'],'بازبینی تصمیم‌ها')
+  self.service.minutes_checkpoint(job['id'],'test-step',{'topics':[]})
+  self.assertEqual(self.service.minutes_checkpoint(job['id'],'test-step',None),{'topics':[]})
   self.assertEqual(self.service.minutes_response(job['id'])[1]['message'],'بازبینی تصمیم‌ها')
   self.service.db.execute('UPDATE jobs SET created=? WHERE id=?',(time.time()-86401,job['id']));self.service.db.commit();self.service.cleanup()
   self.assertEqual(self.service.db.execute('SELECT count(*) FROM minutes_progress').fetchone()[0],0)
+  self.assertEqual(self.service.db.execute('SELECT count(*) FROM minutes_steps').fetchone()[0],0)
  def test_only_text_and_known_review_metadata_are_retained(self):
   self.data['segments'][0].update(api_key='must-not-retain',speaker_identifiers=['must-not-retain'],reviewed=True,reviewReasons=['low_confidence'])
   job=self.service.submit_text(self.data);value=self.service.poll(job['id'])
