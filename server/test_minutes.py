@@ -9,7 +9,7 @@ import time
 import unittest
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
-from minutes_service import validate_report, source_digest, generate_report, MinutesError
+from minutes_service import validate_report, source_digest, generate_report, request_json, report_schema, MinutesError
 from speech_service import SpeechService, ServiceError, handler_for, SESSION_COOKIE
 
 SEGMENTS=[{'speaker':'S1','start':0,'end':1,'text':'من نمونه را آماده می‌کنم.'}]
@@ -63,16 +63,16 @@ class MinutesTests(unittest.TestCase):
             def __exit__(self,*args):pass
             def read(self,*args):return json.dumps({'choices':[{'finish_reason':'stop','message':{'content':json.dumps(REPORT)}}]}).encode()
         with patch('minutes_service.urllib.request.urlopen',return_value=Response()) as request:
-            report=generate_report(self.tmp.name,SEGMENTS)
+            report=validate_report(request_json({'api_key':'test-only-text-provider-key'},'prompt',SEGMENTS,report_schema()),SEGMENTS)
             payload=json.loads(request.call_args.args[0].data)
             self.assertTrue(payload['response_format']['json_schema']['strict'])
             self.assertEqual(payload['model'],'gpt-4.1-mini')
             self.assertEqual(report['actions'][0]['ownerSpeaker'],'S1')
             self.assertNotIn('test-only-text-provider-key',json.dumps(report))
         invalid=copy.deepcopy(REPORT);invalid['actions'][0]['segmentIds']=[88]
-        with patch('minutes_service.urllib.request.urlopen',return_value=Response()),patch('minutes_service.validate_report',side_effect=ValueError('Invalid evidence')):
+        with patch('minutes_service.urllib.request.urlopen',return_value=Response()),patch('minutes_pipeline.run_pipeline',side_effect=ValueError('Invalid evidence')):
             with self.assertRaises(MinutesError) as error:generate_report(self.tmp.name,SEGMENTS)
-            self.assertEqual(error.exception.code,'minutes_output')
+            self.assertEqual(error.exception.code,'minutes_review')
 
     def test_report_requires_owner_or_valid_processing_session(self):
         with patch('speech_service.generate_report',return_value=copy.deepcopy(REPORT)):self.service.get_minutes(JOB,True)

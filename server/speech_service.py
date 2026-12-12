@@ -103,6 +103,9 @@ def normalize_transcript(data):
         else:
             current["text"] += " " + content
             current["end"] = max(end, current["end"])
+        confidence=alternatives[0].get('confidence')
+        if type(confidence) in (int,float) and 0<=confidence<0.75:
+            current['reviewReasons']=['low_confidence']
     return {"language": "fa", "segments": segments, "speakerCount": len(speakers),
             "unknownSpeech": unknown, "text": "\n".join(s["text"] for s in segments)}
 
@@ -130,6 +133,7 @@ class SpeechService:
         self.db.execute('CREATE TABLE IF NOT EXISTS minutes_reports (job_id TEXT PRIMARY KEY, source_digest TEXT, report TEXT, created REAL)')
         self.db.execute('CREATE TABLE IF NOT EXISTS meeting_workflows (job_id TEXT PRIMARY KEY)')
         self.db.execute('CREATE TABLE IF NOT EXISTS minutes_tasks (job_id TEXT PRIMARY KEY, status TEXT, updated REAL, error_code TEXT, error TEXT)')
+        self.db.execute('CREATE TABLE IF NOT EXISTS minutes_progress (job_id TEXT PRIMARY KEY, message TEXT)')
         self.db.execute("UPDATE minutes_tasks SET status='queued' WHERE status='running'")
         self.db.execute("UPDATE jobs SET status='failed', error=? WHERE status='submitting'",
                         ("ارسال قبلی کامل نشد؛ وضعیت آن را در حساب Speechmatics بررسی کنید.",))
@@ -227,6 +231,7 @@ class SpeechService:
         self.db.execute('DELETE FROM minutes_reports WHERE job_id NOT IN (SELECT id FROM jobs)')
         self.db.execute('DELETE FROM meeting_workflows WHERE job_id NOT IN (SELECT id FROM jobs)')
         self.db.execute('DELETE FROM minutes_tasks WHERE job_id NOT IN (SELECT id FROM jobs)')
+        self.db.execute('DELETE FROM minutes_progress WHERE job_id NOT IN (SELECT id FROM jobs)')
         self.db.commit()
 
     @staticmethod
@@ -313,6 +318,51 @@ class SpeechService:
                  None if ready else 'متن جلسه آماده است؛ تهیه خودکار صورت‌جلسه منتظر فعال‌سازی مدل تحلیل متن توسط مدیر است.'))
             self.db.commit()
 
+    def submit_text(self,data):
+        """Reanalyse consented browser text; no audio resubmission or provider credential access."""
+        if not isinstance(data,dict) or data.get('consent') is not True:
+            raise ServiceError(400,'text_consent','تأیید ارسال متن برای تهیه صورت‌جلسه لازم است.')
+        request_id=data.get('requestId');values=data.get('segments')
+        if not isinstance(request_id,str) or not re.fullmatch(r'[a-zA-Z0-9_-]{8,100}',request_id):
+            raise ServiceError(400,'request_id','شناسه درخواست معتبر نیست.')
+        if not isinstance(values,list) or not 1<=len(values)<=10000:
+            raise ServiceError(400,'text_segments','متن جلسه معتبر نیست.')
+        segments=[]
+        for item in values:
+            if not isinstance(item,dict):raise ServiceError(400,'text_segments','بخش متن معتبر نیست.')
+            text=item.get('text');speaker=item.get('speaker');start=item.get('start');end=item.get('end',start)
+            reasons=item.get('reviewReasons') or []
+            if not isinstance(reasons,list) or any(not isinstance(reason,str) for reason in reasons):
+                raise ServiceError(400,'text_segments','اطلاعات بازبینی متن معتبر نیست.')
+            if (not isinstance(text,str) or not text.strip() or len(text)>10000 or
+                (speaker is not None and (not isinstance(speaker,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,32}',speaker))) or
+                type(start) not in (int,float) or type(end) not in (int,float) or
+                not math.isfinite(start) or not math.isfinite(end) or start<0 or end<start):
+                raise ServiceError(400,'text_segments','متن، زمان یا برچسب گوینده معتبر نیست.')
+            segments.append({'text':text,'speaker':speaker,'start':start,'end':end,
+                'reviewed':item.get('reviewed') is True,'reviewReasons':['low_confidence'] if 'low_confidence' in reasons else []})
+        if sum(len(s['text']) for s in segments)>180000:
+            raise ServiceError(400,'minutes_long','متن بیش از ظرفیت این تحلیل است؛ جلسه را تقسیم کنید.')
+        with self.lock:
+            self.cleanup()
+            row=self.db.execute('SELECT * FROM jobs WHERE request_id=?',(request_id,)).fetchone()
+            if row:
+                if source_digest(json.loads(row['result'])['segments'])!=source_digest(segments):
+                    raise ServiceError(409,'text_changed','متن این درخواست تغییر کرده است؛ درخواست تازه بسازید.')
+                return self.public_job(row)
+            if self.db.execute('SELECT count(*) FROM jobs WHERE created>?',(time.time()-86400,)).fetchone()[0]>=self.daily_limit:
+                raise ServiceError(429,'daily_limit','سهمیه روزانه پردازش اشوین تمام شده است؛ بعداً تلاش کنید.')
+            identifier=str(uuid.uuid4());now=time.time()
+            result={'language':'fa','segments':segments,'speakerCount':len({s['speaker'] for s in segments if s['speaker']}),'text':'\n'.join(s['text'] for s in segments)}
+            self.db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?)',(identifier,request_id,now,now,'done','text-only',json.dumps(result,ensure_ascii=False),None))
+            self.db.execute('INSERT INTO meeting_workflows VALUES (?)',(identifier,));self.db.commit()
+            self.enqueue_minutes(identifier)
+            return {'id':identifier,'status':'done'}
+
+    def minutes_progress(self,identifier,message):
+        with self.lock:
+            self.db.execute('INSERT OR REPLACE INTO minutes_progress VALUES (?,?)',(identifier,message));self.db.commit()
+
     def minutes_response(self, identifier, generate=False):
         try:
             return 200,self.get_minutes(identifier)
@@ -326,8 +376,10 @@ class SpeechService:
         if not task:
             raise ServiceError(404,'minutes_missing','هنوز پیش‌نویس هوشمند برای این فایل آماده نشده است.')
         if task['status'] in ('queued','running'):
+            with self.lock:
+                phase=self.db.execute('SELECT message FROM minutes_progress WHERE job_id=?',(identifier,)).fetchone()
             return 202,{'sourceJobId':identifier,'status':task['status'],
-                        'message':'در حال تهیه صورت‌جلسه…' if task['status']=='running' else 'متن آماده است؛ صورت‌جلسه در صف تهیه است.'}
+                        'message':phase['message'] if task['status']=='running' and phase else 'در حال تهیه صورت‌جلسه…' if task['status']=='running' else 'متن آماده است؛ صورت‌جلسه در صف تهیه است.'}
         raise ServiceError(503 if task['status']=='blocked' else 502,task['error_code'] or 'minutes_failed',
                            task['error'] or 'تهیه صورت‌جلسه کامل نشد؛ دوباره تلاش کنید.')
 
@@ -396,7 +448,7 @@ class SpeechService:
         if not self.minutes_lock.acquire(blocking=False):
             raise ServiceError(409,'minutes_busy','تحلیل متن دیگری در حال انجام است؛ کمی بعد دوباره تلاش کنید.')
         try:
-            report=generate_report(self.directory,segments)
+            report=generate_report(self.directory,segments,progress=lambda message:self.minutes_progress(identifier,message))
             report.update(sourceJobId=identifier,generatedBy=report.pop('_provider','openai'),generatedAt=time.time())
             with self.lock:
                 self.db.execute('INSERT OR REPLACE INTO minutes_reports VALUES (?,?,?,?)',(identifier,digest,json.dumps(report,ensure_ascii=False),time.time()))
@@ -489,7 +541,7 @@ def handler_for(service, allowed_origins):
             if self.command == "GET" and route == "/status":
                 return self.reply(200, {"provider": "Speechmatics", "configured": bool(service.api_key()),
                                         "maxUploadMB": None, "authRequired": True, "retentionHours": 24,
-                                        "minutesConfigured":minutes_configured(service.directory),"minutesProvider":provider_name(service.directory)})
+                                        "minutesConfigured":minutes_configured(service.directory),"minutesProvider":provider_name(service.directory),"minutesVersion":"review-v2"})
             if self.command == 'GET' and route == '/connect':
                 body = ('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8">'
                         '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -522,7 +574,7 @@ def handler_for(service, allowed_origins):
                     return self.reply(303, headers=headers)
                 return self.reply(200, {'authorized': True}, headers=headers)
             # Browser sessions can process audio, but never change provider credentials.
-            processing_route = route == '/jobs' or bool(re.fullmatch(r'/jobs/[a-f0-9-]{36}(?:/minutes)?', route))
+            processing_route = route in ('/jobs','/text-jobs') or bool(re.fullmatch(r'/jobs/[a-f0-9-]{36}(?:/minutes)?', route))
             if not (processing_route and service.session_authorized(self.headers.get('Cookie', ''))):
                 service.authenticate(self.headers.get("Authorization", ""), self.client_address[0])
             if self.command == "GET" and route == "/access":
@@ -543,6 +595,10 @@ def handler_for(service, allowed_origins):
                 audio = self.audio_body()
                 return self.reply(202, service.submit(audio, self.headers.get("X-Audio-Filename", ""), self.headers.get("X-Request-ID", ""),
                                                        auto_minutes=self.headers.get('X-Ashvin-Auto-Minutes')=='1'))
+            if self.command=='POST' and route=='/text-jobs':
+                try:data=json.loads(self.body(2*1024*1024))
+                except (ValueError,UnicodeError):raise ServiceError(400,'json','متن درخواست معتبر نیست.')
+                return self.reply(202,service.submit_text(data))
             if self.command == "GET" and re.fullmatch(r"/jobs/[a-f0-9-]{36}", route):
                 return self.reply(200, service.poll(route.rsplit("/", 1)[-1]))
             if self.command in ('GET','POST') and re.fullmatch(r'/jobs/[a-f0-9-]{36}/minutes',route):

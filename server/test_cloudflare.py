@@ -4,7 +4,7 @@ import unittest
 import urllib.error
 from pathlib import Path
 from unittest.mock import patch
-from minutes_service import CLOUDFLARE_MODEL,MinutesError,configured,generate_report,provider_settings,provider_name
+from minutes_service import CLOUDFLARE_MODEL,MinutesError,configured,generate_report,provider_settings,provider_name,request_json,report_schema,validate_report
 from configure_minutes import verify_key
 from test_minutes import REPORT,SEGMENTS
 
@@ -27,13 +27,14 @@ class CloudflareTests(unittest.TestCase):
             def __exit__(self,*args):pass
             def read(self,*args):return json.dumps({'choices':[{'finish_reason':'stop','message':{'content':json.dumps(REPORT)}}]}).encode()
         with patch('minutes_service.urllib.request.urlopen',return_value=Response()) as request:
-            result=generate_report(self.directory,SEGMENTS)
+            result=validate_report(request_json(CONFIG,'prompt',SEGMENTS,report_schema()),SEGMENTS)
         sent=request.call_args.args[0];payload=json.loads(sent.data)
         self.assertEqual(payload['model'],CLOUDFLARE_MODEL);self.assertEqual(payload['max_completion_tokens'],7000)
         self.assertFalse(payload['store']);self.assertNotIn('max_tokens',payload)
         self.assertEqual(payload['chat_template_kwargs'],{'enable_thinking':False})
         self.assertTrue(payload['response_format']['json_schema']['strict'])
-        self.assertEqual(result['_provider'],'cloudflare');self.assertEqual(result['actions'][0]['ownerSpeaker'],'S1')
+        self.assertNotIn('maxItems',json.dumps(payload['response_format']))
+        self.assertEqual(result['actions'][0]['ownerSpeaker'],'S1')
         self.assertNotIn(CONFIG['api_key'],json.dumps(result))
 
     def test_free_quota_failure_never_falls_back_to_paid_provider(self):
