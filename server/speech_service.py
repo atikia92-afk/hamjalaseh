@@ -21,6 +21,7 @@ from http.cookies import SimpleCookie, CookieError
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 from minutes_service import configured as minutes_configured, provider_name, generate_report, source_digest, validate_report, MinutesError
+from minutes_learning import LearningStore,suggest_rules
 
 UPLOAD_CHUNK = 256 * 1024
 PROVIDER_URL = "https://eu1.asr.api.speechmatics.com/v2"
@@ -121,6 +122,7 @@ class SpeechService:
         self.submit_lock = threading.Lock()
         self.minutes_lock = threading.Lock()
         self.workflow_lock = threading.Lock()
+        self.learning_lock = threading.Lock()
         self.provider = provider or self.provider_request
         self.daily_limit = daily_limit
         self.failures = {}
@@ -135,6 +137,7 @@ class SpeechService:
         self.db.execute('CREATE TABLE IF NOT EXISTS minutes_tasks (job_id TEXT PRIMARY KEY, status TEXT, updated REAL, error_code TEXT, error TEXT)')
         self.db.execute('CREATE TABLE IF NOT EXISTS minutes_progress (job_id TEXT PRIMARY KEY, message TEXT)')
         self.db.execute('CREATE TABLE IF NOT EXISTS minutes_steps (job_id TEXT, step_key TEXT, value TEXT, PRIMARY KEY(job_id,step_key))')
+        self.learning=LearningStore(self.db,self.lock)
         self.db.execute("UPDATE minutes_tasks SET status='queued' WHERE status='running'")
         self.db.execute("UPDATE jobs SET status='failed', error=? WHERE status='submitting'",
                         ("ارسال قبلی کامل نشد؛ وضعیت آن را در حساب Speechmatics بررسی کنید.",))
@@ -234,6 +237,8 @@ class SpeechService:
         self.db.execute('DELETE FROM minutes_tasks WHERE job_id NOT IN (SELECT id FROM jobs)')
         self.db.execute('DELETE FROM minutes_progress WHERE job_id NOT IN (SELECT id FROM jobs)')
         self.db.execute('DELETE FROM minutes_steps WHERE job_id NOT IN (SELECT id FROM jobs)')
+        self.db.execute('DELETE FROM minutes_learning_snapshots WHERE job_id NOT IN (SELECT id FROM jobs)')
+        self.db.execute('DELETE FROM minutes_learning_usage WHERE created < ?',(time.time()-86400,))
         self.db.commit()
 
     @staticmethod
@@ -315,6 +320,7 @@ class SpeechService:
             if task and (not retry or task['status'] in ('queued','running')):
                 return
             ready=minutes_configured(self.directory)
+            self.learning.snapshot(identifier)
             self.db.execute('INSERT OR REPLACE INTO minutes_tasks VALUES (?,?,?,?,?)',
                 (identifier,'queued' if ready else 'blocked',time.time(),None if ready else 'minutes_not_configured',
                  None if ready else 'متن جلسه آماده است؛ تهیه خودکار صورت‌جلسه منتظر فعال‌سازی مدل تحلیل متن توسط مدیر است.'))
@@ -364,6 +370,19 @@ class SpeechService:
     def minutes_progress(self,identifier,message):
         with self.lock:
             self.db.execute('INSERT OR REPLACE INTO minutes_progress VALUES (?,?)',(identifier,message));self.db.commit()
+
+    def learning_suggestions(self,data):
+        if not self.learning_lock.acquire(blocking=False):
+            raise MinutesError('learning_busy','پیشنهاد یادگیری دیگری در حال تهیه است.',409)
+        try:
+            # Charge attempts as well as successes; raw corrections are never stored here.
+            with self.lock:
+                self.db.execute('DELETE FROM minutes_learning_usage WHERE created < ?',(time.time()-86400,))
+                used=self.db.execute('SELECT count(*) FROM minutes_learning_usage').fetchone()[0]
+                if used>=10:raise MinutesError('learning_limit','سقف ۱۰ پیشنهاد یادگیری در ۲۴ ساعت پر شده است.',429)
+                self.db.execute('INSERT INTO minutes_learning_usage VALUES (?)',(time.time(),));self.db.commit()
+            return suggest_rules(self.directory,data)
+        finally:self.learning_lock.release()
 
     def minutes_checkpoint(self,identifier,key,value):
         with self.lock:
@@ -458,7 +477,7 @@ class SpeechService:
             raise ServiceError(409,'minutes_busy','تحلیل متن دیگری در حال انجام است؛ کمی بعد دوباره تلاش کنید.')
         try:
             report=generate_report(self.directory,segments,progress=lambda message:self.minutes_progress(identifier,message),
-                checkpoint=lambda key,value:self.minutes_checkpoint(identifier,key,value))
+                checkpoint=lambda key,value:self.minutes_checkpoint(identifier,key,value),preferences=self.learning.snapshot(identifier))
             report.update(sourceJobId=identifier,generatedBy=report.pop('_provider','openai'),generatedAt=time.time())
             with self.lock:
                 self.db.execute('INSERT OR REPLACE INTO minutes_reports VALUES (?,?,?,?)',(identifier,digest,json.dumps(report,ensure_ascii=False),time.time()))
@@ -551,7 +570,7 @@ def handler_for(service, allowed_origins):
             if self.command == "GET" and route == "/status":
                 return self.reply(200, {"provider": "Speechmatics", "configured": bool(service.api_key()),
                                         "maxUploadMB": None, "authRequired": True, "retentionHours": 24,
-                                        "minutesConfigured":minutes_configured(service.directory),"minutesProvider":provider_name(service.directory),"minutesVersion":"review-v2"})
+                                        "minutesConfigured":minutes_configured(service.directory),"minutesProvider":provider_name(service.directory),"minutesVersion":"review-v2","learningAvailable":True})
             if self.command == 'GET' and route == '/connect':
                 body = ('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8">'
                         '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -584,7 +603,7 @@ def handler_for(service, allowed_origins):
                     return self.reply(303, headers=headers)
                 return self.reply(200, {'authorized': True}, headers=headers)
             # Browser sessions can process audio, but never change provider credentials.
-            processing_route = route in ('/jobs','/text-jobs') or bool(re.fullmatch(r'/jobs/[a-f0-9-]{36}(?:/minutes)?', route))
+            processing_route = route in ('/jobs','/text-jobs','/learning','/learning/suggestions') or bool(re.fullmatch(r'/jobs/[a-f0-9-]{36}(?:/minutes)?', route))
             if not (processing_route and service.session_authorized(self.headers.get('Cookie', ''))):
                 service.authenticate(self.headers.get("Authorization", ""), self.client_address[0])
             if self.command == "GET" and route == "/access":
@@ -609,6 +628,11 @@ def handler_for(service, allowed_origins):
                 try:data=json.loads(self.body(2*1024*1024))
                 except (ValueError,UnicodeError):raise ServiceError(400,'json','متن درخواست معتبر نیست.')
                 return self.reply(202,service.submit_text(data))
+            if self.command=='GET' and route=='/learning':return self.reply(200,service.learning.get())
+            if self.command=='POST' and route in ('/learning','/learning/suggestions'):
+                try:data=json.loads(self.body(200000))
+                except (ValueError,UnicodeError):raise ServiceError(400,'json','متن درخواست معتبر نیست.')
+                return self.reply(200,service.learning.replace(data) if route=='/learning' else service.learning_suggestions(data))
             if self.command == "GET" and re.fullmatch(r"/jobs/[a-f0-9-]{36}", route):
                 return self.reply(200, service.poll(route.rsplit("/", 1)[-1]))
             if self.command in ('GET','POST') and re.fullmatch(r'/jobs/[a-f0-9-]{36}/minutes',route):
@@ -620,6 +644,8 @@ def handler_for(service, allowed_origins):
             self.connection.settimeout(300)  # Idle timeout, not a total upload-duration limit.
             try:
                 self.dispatch()
+            except MinutesError as error:
+                self.reply(error.status, {"error":error.code,"message":str(error)})
             except ServiceError as error:
                 self.reply(error.status, {"error": error.code, "message": error.message})
             except (BrokenPipeError, ConnectionResetError, TimeoutError):

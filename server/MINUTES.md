@@ -1,5 +1,17 @@
 # Private minutes processing
 
+## Owner-approved preferences
+
+The single-owner deployment now supports a private writing-preference profile, not fine-tuning. `GET /learning` and `POST /learning` require the existing owner credential or private processing session. The demo has no learning controls, and anonymous API access is rejected. This profile belongs to this one private workspace; do not offer processing sessions to unrelated customers without adding tenant isolation.
+
+`POST /learning/suggestions` accepts explicit `consent: true` and two bounded excerpts (`before`, `after`, at most 24,000 characters each). The fixed text provider proposes at most four general style, terminology or coverage rules. Rules must not encode meeting-specific identities, figures, dates, assignments, approvals or voice identity. The editor previews both texts and the provider destination; suggestions start unchecked and are never automatically activated. Humans can edit the proposed wording before approval. The server does not persist the before/after texts or the candidate suggestions. The model prompt requests generalisation and a human must still check it; this is not a guarantee of automatic de-identification.
+
+The profile stores at most 20 validated rules of 300 characters, with enabled flags and a revision. Replacement uses optimistic concurrency to prevent lost edits. Suggestion attempts have a separate persistent 10-per-24-hour allowance, one concurrent request, a 1,500-token budget and a 90-second model timeout. Invalid, unchanged or unconsented comparisons never call the model. No paid fallback is added.
+
+Enqueuing a minutes job captures the current enabled profile in private SQLite. The snapshot stays fixed through retries even if the profile changes. Every model stage receives the preferences as low-priority data; transcript evidence and the no-invention/conditional-approval rules retain priority. Checkpoint keys include the preferences. Final quality metadata records the applied revision and rule IDs. New uploads and text rebuilds capture current preferences; old reports are not silently regenerated. The frontend obtains the latest profile before rebuilding and uses a fresh request ID if its revision changed. Profile edits, disabling and deletion affect future jobs; in-flight snapshots and old reports stay intact. Job snapshots expire with the 24-hour job; global rules remain until removed.
+
+The original generated text is retained locally as a comparison baseline when the report is added to the editable minutes. The learning dialog can limit the comparison to relevant excerpts. Learning does not alter the meeting's notes, source transcript, attendee introduction or speaker mapping. Additional verification: `python3 -m unittest -q test_learning` and `node server/test_learning_frontend.cjs`.
+
 ## Reviewed minutes (review-v2)
 
 Validated model stages are checkpointed in private SQLite, keyed by job, provider/model and a digest of the stage prompt/schema/input. Retrying a failed job reuses validated earlier stages; invalid responses are never checkpointed. Checkpoints expire with the 24-hour source job and are never returned by the API. Operational validation diagnostics contain only stage names and allowlisted failure categories, without quotes, transcript text or credentials. Decision/action verdicts and coverage-gap verdicts use required stable object keys; topic corrections use enumerated topic IDs.

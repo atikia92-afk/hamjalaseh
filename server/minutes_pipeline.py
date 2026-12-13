@@ -172,12 +172,16 @@ def coverage_gaps(report,segments):
     return [{'id':'G'+str(n),'indices':run,'segments':[{'segmentId':i,'speaker':segments[i].get('speaker'),'text':segments[i]['text']} for i in run]}
             for n,run in enumerate(run for run in runs if len(run)>=2)]
 
-def run_pipeline(segments,complete,progress=None,checkpoint=None):
+def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=None):
     if not isinstance(segments,list) or not segments:raise ValueError('Empty transcript')
     if sum(len(s['text']) for s in segments)>180000:
         raise MinutesError('minutes_long','متن جلسه بیش از ظرفیت این تحلیل است؛ آن را به جلسه‌های کوتاه‌تر تقسیم کنید.',400)
     update=progress or (lambda message:None)
     def checked(prompt,data,schema,name,validate):
+        if preferences and preferences.get('rules'):
+            from minutes_learning import POLICY
+            prompt+=POLICY
+            data={'meetingData':data,'writingPreferences':preferences['rules']}
         key=hashlib.sha256(json.dumps([VERSION,name,prompt,data,schema],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
         if checkpoint:
             saved=checkpoint(key,None)
@@ -285,4 +289,6 @@ def run_pipeline(segments,complete,progress=None,checkpoint=None):
                   'actions':[{'id':'A'+str(i),**x} for i,x in enumerate(draft['actions'])]}},audit_schema(draft),'review_meeting',lambda value:apply_review(draft,value,segments))
     report['quality']={'version':VERSION,'reviewed':True,'chunkCount':len(parts),'inventoryTopics':len(inventory),
         'coverageGaps':len(gaps),'changes':(restored+gap_changes+changes)[:40],'reviewItems':attention_items(segments),'notice':'بازبینی خودکار انجام شده؛ تأیید نهایی با حاضران است.'}
+    report['quality']['learning']={'revision':(preferences or {}).get('revision',0),
+        'ruleIds':[x['id'] for x in (preferences or {}).get('rules',[])]}
     return report

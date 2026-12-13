@@ -114,7 +114,7 @@ def request_json(config, prompt, data, schema, name='meeting_minutes'):
             if isinstance(value,list):return [simple(v) for v in value]
             return value
         schema=simple(schema)
-    budget={'extract_meeting':4000,'coverage_meeting':4000,'compose_meeting':6000}.get(name,7000)
+    budget={'extract_meeting':4000,'coverage_meeting':4000,'compose_meeting':6000,'learning_preferences':1500}.get(name,7000)
     payload={'model':model,'temperature':0.2,'max_tokens':budget,
              'response_format':{'type':'json_schema','json_schema':{'name':name,'strict':True,'schema':schema}},
              'messages':[{'role':'system','content':prompt},{'role':'user','content':json.dumps(data,ensure_ascii=False)}]}
@@ -125,7 +125,7 @@ def request_json(config, prompt, data, schema, name='meeting_minutes'):
     request=urllib.request.Request(endpoint,data=json.dumps(payload).encode(),
                                    headers={'Authorization':'Bearer '+config['api_key'],'Content-Type':'application/json'},method='POST')
     try:
-        with urllib.request.urlopen(request,timeout=240 if provider=='cloudflare' else 120) as response:
+        with urllib.request.urlopen(request,timeout=90 if name=='learning_preferences' else 240 if provider=='cloudflare' else 120) as response:
             raw=response.read(2*1024*1024+1)
             if len(raw)>2*1024*1024:
                 raise ValueError('Large response')
@@ -145,7 +145,7 @@ def request_json(config, prompt, data, schema, name='meeting_minutes'):
         raise MinutesError('minutes_output','خروجی تحلیل متن کامل یا معتبر نبود؛ پیش‌نویس قبلی حفظ شده است.',502) from None
 
 
-def generate_report(directory, segments, progress=None, checkpoint=None):
+def generate_report(directory, segments, progress=None, checkpoint=None, preferences=None):
     if not configured(directory):
         raise MinutesError('minutes_not_configured','تولید خودکار هنوز به فعال‌سازی مدل تحلیل متن روی سرور نیاز دارد.')
     from minutes_pipeline import run_pipeline,ReviewFailure
@@ -153,7 +153,7 @@ def generate_report(directory, segments, progress=None, checkpoint=None):
     try:
         provider,endpoint,model=provider_settings(config)
         cache=(lambda key,value:checkpoint(provider+':'+model+':'+key,value)) if checkpoint else None
-        report=run_pipeline(segments,lambda prompt,data,schema,name:request_json(config,prompt,data,schema,name),progress,cache)
+        report=run_pipeline(segments,lambda prompt,data,schema,name:request_json(config,prompt,data,schema,name),progress,cache,preferences)
     except ReviewFailure as error:
         print(json.dumps({'event':'minutes_review_invalid','stage':error.stage,'reason':error.reason}),flush=True)
         raise MinutesError('minutes_review','خروجی یکی از مراحل بازبینی معتبر نبود؛ مراحل معتبر حفظ شده‌اند. دوباره تلاش کنید.',502) from None
