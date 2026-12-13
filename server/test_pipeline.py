@@ -94,6 +94,24 @@ class PipelineTests(unittest.TestCase):
   def complete(*args):raise MinutesError('minutes_quota','quota')
   with self.assertRaises(MinutesError):run_pipeline(SEGMENTS,complete)
 
+ def test_truncated_extraction_gets_only_one_separate_repair_before_composition(self):
+  calls=[];repairs=[]
+  def complete(prompt,data,schema,name):
+   calls.append(name)
+   if name=='extract_meeting':raise MinutesError('minutes_output','truncated')
+   if name=='compose_meeting':
+    value=copy.deepcopy(REPORT)
+    for i,t in enumerate(value['topics']):t['inventoryIds']=['T'+str(i)]
+    return value
+   return audit()
+  def repair(prompt,data,schema,name):
+   repairs.append(name);return copy.deepcopy(REPORT)
+  result=run_pipeline(SEGMENTS,complete,repair_complete=repair)
+  self.assertEqual(repairs,['extract_meeting']);self.assertTrue(result['quality']['reviewed'])
+  self.assertEqual(calls,['extract_meeting','compose_meeting','review_meeting'])
+  def failed_repair(*args):raise MinutesError('minutes_output','still truncated')
+  with self.assertRaises(MinutesError):run_pipeline(SEGMENTS,complete,repair_complete=failed_repair)
+
  def test_missing_action_is_added_only_with_original_witness_and_checked_owner(self):
   segments=copy.deepcopy(SEGMENTS)+[{'speaker':'S1','start':31,'text':'جلسه بعد را هماهنگ می‌کنم.'}]
   review=audit();review['missingActions']=[{'text':'هماهنگی جلسه بعد','ownerSpeaker':'S1','dueText':None,

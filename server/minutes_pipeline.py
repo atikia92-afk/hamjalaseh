@@ -172,7 +172,7 @@ def coverage_gaps(report,segments):
     return [{'id':'G'+str(n),'indices':run,'segments':[{'segmentId':i,'speaker':segments[i].get('speaker'),'text':segments[i]['text']} for i in run]}
             for n,run in enumerate(run for run in runs if len(run)>=2)]
 
-def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=None):
+def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=None,repair_complete=None):
     if not isinstance(segments,list) or not segments:raise ValueError('Empty transcript')
     if sum(len(s['text']) for s in segments)>180000:
         raise MinutesError('minutes_long','متن جلسه بیش از ظرفیت این تحلیل است؛ آن را به جلسه‌های کوتاه‌تر تقسیم کنید.',400)
@@ -192,7 +192,8 @@ def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=Non
                 except (ValueError,KeyError,IndexError,TypeError):pass
         for attempt in range(2):
             try:
-                raw=complete(prompt,data,schema,name);result=validate(raw)
+                request=(repair_complete or complete) if attempt else complete
+                raw=request(prompt,data,schema,name);result=validate(raw)
                 if checkpoint:checkpoint(key,raw)
                 return result
             except MinutesError as error:

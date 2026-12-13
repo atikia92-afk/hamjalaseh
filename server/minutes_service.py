@@ -104,7 +104,7 @@ def report_schema():
         'warnings':{'type':'array','items':string}})
 
 
-def request_json(config, prompt, data, schema, name='meeting_minutes'):
+def request_json(config, prompt, data, schema, name='meeting_minutes', output_budget=None):
     """One bounded request; never log content/credentials or silently change providers."""
     provider,endpoint,model=provider_settings(config)
     if provider=='cloudflare':
@@ -115,6 +115,9 @@ def request_json(config, prompt, data, schema, name='meeting_minutes'):
             return value
         schema=simple(schema)
     budget={'extract_meeting':1500,'coverage_meeting':4000,'compose_meeting':6000,'learning_preferences':1500}.get(name,7000)
+    if output_budget is not None:
+        if type(output_budget) is not int or not 100<=output_budget<=7000:raise ValueError('Invalid internal output budget')
+        budget=output_budget
     payload={'model':model,'temperature':0.2,'max_tokens':budget,
              'response_format':{'type':'json_schema','json_schema':{'name':name,'strict':True,'schema':schema}},
              'messages':[{'role':'system','content':prompt},{'role':'user','content':json.dumps(data,ensure_ascii=False)}]}
@@ -156,7 +159,9 @@ def generate_report(directory, segments, progress=None, checkpoint=None, prefere
     try:
         provider,endpoint,model=provider_settings(config)
         cache=(lambda key,value:checkpoint(provider+':'+model+':'+key,value)) if checkpoint else None
-        report=run_pipeline(segments,lambda prompt,data,schema,name:request_json(config,prompt,data,schema,name),progress,cache,preferences)
+        complete=lambda prompt,data,schema,name:request_json(config,prompt,data,schema,name)
+        repair=lambda prompt,data,schema,name:request_json(config,prompt,data,schema,name,output_budget=4000 if name=='extract_meeting' else None)
+        report=run_pipeline(segments,complete,progress,cache,preferences,repair_complete=repair)
     except ReviewFailure as error:
         print(json.dumps({'event':'minutes_review_invalid','stage':error.stage,'reason':error.reason}),flush=True)
         raise MinutesError('minutes_review','خروجی یکی از مراحل بازبینی معتبر نبود؛ مراحل معتبر حفظ شده‌اند. دوباره تلاش کنید.',502) from None

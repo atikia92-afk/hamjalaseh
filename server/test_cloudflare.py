@@ -32,6 +32,7 @@ class CloudflareTests(unittest.TestCase):
         self.assertEqual(payload['model'],CLOUDFLARE_MODEL);self.assertEqual(payload['max_completion_tokens'],7000)
         self.assertFalse(payload['store']);self.assertNotIn('max_tokens',payload)
         self.assertEqual(payload['chat_template_kwargs'],{'enable_thinking':False})
+
         self.assertTrue(payload['response_format']['json_schema']['strict'])
         self.assertNotIn('maxItems',json.dumps(payload['response_format']))
         self.assertEqual(result['actions'][0]['ownerSpeaker'],'S1')
@@ -56,6 +57,11 @@ class CloudflareTests(unittest.TestCase):
         self.assertEqual(payload['max_completion_tokens'],1500)
         self.assertEqual(payload['model'],CLOUDFLARE_MODEL)
         self.assertEqual(payload['chat_template_kwargs'],{'enable_thinking':False})
+        with patch('minutes_service.urllib.request.urlopen',return_value=Response()) as repair:
+            request_json(CONFIG,'repair extraction',SEGMENTS,report_schema(),'extract_meeting',output_budget=4000)
+        repaired=json.loads(repair.call_args.args[0].data)
+        self.assertEqual(repaired['max_completion_tokens'],4000)
+        self.assertEqual(repaired['model'],CLOUDFLARE_MODEL)
 
     def test_invalid_or_truncated_model_output_is_rejected(self):
         self.configure()
