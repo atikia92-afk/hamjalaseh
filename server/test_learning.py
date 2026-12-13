@@ -51,11 +51,13 @@ class LearningTests(unittest.TestCase):
   self.service.db.execute('UPDATE jobs SET created=?',(time.time()-86401,));self.service.db.commit();self.service.cleanup()
   self.assertEqual(self.service.db.execute('SELECT count(*) FROM minutes_learning_snapshots').fetchone()[0],0)
   self.assertEqual(self.service.learning.get()['revision'],2)
- def test_rules_reach_every_stage_as_low_priority_data_and_report_keeps_source_guards(self):
+ def test_style_applies_to_final_report_and_not_extraction_and_keeps_source_guards(self):
   stages=[];keys=[]
   def complete(prompt,data,schema,name):
-   self.assertIn(POLICY,prompt);self.assertEqual(data['writingPreferences'],profile['rules']);stages.append(name)
-   if name=='extract_meeting':return copy.deepcopy(REPORT)
+   stages.append(name)
+   if name=='extract_meeting':
+    self.assertNotIn(POLICY,prompt);self.assertIsInstance(data,list);return copy.deepcopy(REPORT)
+   self.assertIn(POLICY,prompt);self.assertEqual(data['writingPreferences'],profile['rules'])
    if name=='compose_meeting':
     report=copy.deepcopy(REPORT)
     for i,t in enumerate(report['topics']):t['inventoryIds']=['T'+str(i)]
@@ -69,7 +71,13 @@ class LearningTests(unittest.TestCase):
   first=keys[:];keys.clear();profile['rules']=[{**RULE,'text':'متن روشن و کامل باشد.'}]
   # Same validation fixture, new prompt data must produce distinct checkpoint keys.
   run_pipeline(SEGMENTS,complete,checkpoint=lambda k,v:keys.append(k) if v is not None else None,preferences=profile)
-  self.assertEqual(len(first),len(keys));self.assertTrue(all(a!=b for a,b in zip(first,keys)))
+  self.assertEqual(len(first),len(keys));self.assertEqual(first[0],keys[0]);self.assertTrue(all(a!=b for a,b in zip(first[1:],keys[1:])))
+ def test_coverage_and_terminology_rules_still_reach_extraction(self):
+  for kind in ('coverage','terminology'):
+   def complete(prompt,data,schema,name):
+    self.assertEqual(data['writingPreferences'][0]['kind'],kind)
+    raise MinutesError('stop-test','stop')
+   with self.assertRaises(MinutesError):run_pipeline(SEGMENTS,complete,preferences={'rules':[{**RULE,'kind':kind}]})
  def test_http_profile_and_suggestions_are_private_and_check_origin(self):
   server=ThreadingHTTPServer(('127.0.0.1',0),handler_for(self.service,{'https://ashvin.atiekiaee.ir'}))
   threading.Thread(target=server.serve_forever,daemon=True).start()

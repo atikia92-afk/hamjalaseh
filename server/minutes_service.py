@@ -131,6 +131,9 @@ def request_json(config, prompt, data, schema, name='meeting_minutes'):
                 raise ValueError('Large response')
             output=json.loads(raw)['choices'][0]
             if output.get('finish_reason')!='stop':
+                # Safe diagnostics only: never content, transcript, token or provider body.
+                print(json.dumps({'event':'minutes_incomplete_output','stage':name,
+                    'reason':'length' if output.get('finish_reason')=='length' else 'incomplete'}),flush=True)
                 raise ValueError('Incomplete response')
             value=json.loads(output['message']['content'])
             if not isinstance(value,dict):raise ValueError('Expected object')

@@ -178,10 +178,12 @@ def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=Non
         raise MinutesError('minutes_long','متن جلسه بیش از ظرفیت این تحلیل است؛ آن را به جلسه‌های کوتاه‌تر تقسیم کنید.',400)
     update=progress or (lambda message:None)
     def checked(prompt,data,schema,name,validate):
-        if preferences and preferences.get('rules'):
+        # Presentation preferences belong to the final report, not intermediate extraction.
+        stage_rules=[x for x in (preferences or {}).get('rules',[]) if name in ('compose_meeting','review_meeting') or x['kind']!='style']
+        if stage_rules:
             from minutes_learning import POLICY
             prompt+=POLICY
-            data={'meetingData':data,'writingPreferences':preferences['rules']}
+            data={'meetingData':data,'writingPreferences':stage_rules}
         key=hashlib.sha256(json.dumps([VERSION,name,prompt,data,schema],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
         if checkpoint:
             saved=checkpoint(key,None)
@@ -211,7 +213,9 @@ def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=Non
             return clean
         extracted=checked(RULES+'این یک بخش از جلسه است. همه موضوعات مهم همین بخش را بدون ادغام موضوعات نامرتبط استخراج کنید. '
             'شناسه‌ها سراسری هستند؛ فقط از شناسه‌های همین بخش استفاده کنید. حداکثر ۱۲ موضوع، با توضیح کوتاه و بدون تکرار بنویسید. '
-            'متن هر موضوع حداکثر سه جمله باشد؛ نقل کامل گفتگو را ننویسید.',part,report_schema(),'extract_meeting',check_extract)
+            'این خروجی میانی باید فشرده باشد: summary کل بخش حداکثر ۳۰۰ نویسه، شرح هر موضوع فقط یک جمله حداکثر ۱۸۰ نویسه '
+            'و متن هر تصمیم، اقدام و پرسش حداکثر ۱۸۰ نویسه باشد. برای هر مورد فقط ۱ تا ۵ شناسه شاهد کلیدی بدهید. '
+            'نقل کامل گفتگو و تکرار یک موضوع را ننویسید؛ این محدودیت اختصار فقط برای استخراج میانی است.',part,report_schema(),'extract_meeting',check_extract)
         extracts.append(extracted)
         for topic in extracted['topics']:inventory.append({'id':'T'+str(len(inventory)),**topic})
     if len(inventory)>40:raise MinutesError('minutes_long','موضوعات جلسه برای یک گزارش زیاد است؛ جلسه را به بخش‌های کوتاه‌تر تقسیم کنید.',400)
