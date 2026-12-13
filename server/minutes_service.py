@@ -114,7 +114,7 @@ def request_json(config, prompt, data, schema, name='meeting_minutes'):
             if isinstance(value,list):return [simple(v) for v in value]
             return value
         schema=simple(schema)
-    budget={'extract_meeting':4000,'coverage_meeting':4000,'compose_meeting':6000,'learning_preferences':1500}.get(name,7000)
+    budget={'extract_meeting':1500,'coverage_meeting':4000,'compose_meeting':6000,'learning_preferences':1500}.get(name,7000)
     payload={'model':model,'temperature':0.2,'max_tokens':budget,
              'response_format':{'type':'json_schema','json_schema':{'name':name,'strict':True,'schema':schema}},
              'messages':[{'role':'system','content':prompt},{'role':'user','content':json.dumps(data,ensure_ascii=False)}]}

@@ -45,6 +45,18 @@ class CloudflareTests(unittest.TestCase):
         self.assertEqual(outcome.exception.code,'minutes_quota');self.assertEqual(request.call_count,1)
         self.assertIn('رایگان',str(outcome.exception));self.assertNotIn('secret-provider-body',str(outcome.exception))
 
+    def test_intermediate_extraction_has_compact_budget_without_changing_model_or_reasoning(self):
+        class Response:
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            def read(self,*args):return json.dumps({'choices':[{'finish_reason':'stop','message':{'content':json.dumps(REPORT)}}]}).encode()
+        with patch('minutes_service.urllib.request.urlopen',return_value=Response()) as request:
+            request_json(CONFIG,'compact extraction',SEGMENTS,report_schema(),'extract_meeting')
+        payload=json.loads(request.call_args.args[0].data)
+        self.assertEqual(payload['max_completion_tokens'],1500)
+        self.assertEqual(payload['model'],CLOUDFLARE_MODEL)
+        self.assertEqual(payload['chat_template_kwargs'],{'enable_thinking':False})
+
     def test_invalid_or_truncated_model_output_is_rejected(self):
         self.configure()
         class Response:
