@@ -226,4 +226,17 @@ class PipelineTests(unittest.TestCase):
   self.assertEqual(report['actions'][0]['reviewEvidence']['quote'],SEGMENTS[2]['text'])
   self.assertEqual(report['decisions'][0]['status'],'proposed','the full source keeps conditional language visible')
 
+ def test_topic_review_uses_existing_source_refs_without_duplicate_witness_field(self):
+  from minutes_pipeline import audit_schema
+  schema=audit_schema(REPORT)
+  self.assertNotIn('segmentId',schema['properties']['topicRevisions']['items']['properties'])
+  self.assertNotIn('segmentId',schema['properties']['missingTopics']['items']['properties'])
+  review=audit();revision=review['topicRevisions'][0];revision.pop('segmentId');revision.pop('quote')
+  review['missingTopics']=[{'title':'نیاز مستقل','summary':'شرح نیاز مطرح‌شده','segmentIds':[1]}]
+  report,_=apply_review(REPORT,review,SEGMENTS)
+  self.assertEqual(report['topics'][2]['summary'],revision['summary'])
+  self.assertEqual(report['topics'][-1]['segmentIds'],[1])
+  review['topicRevisions'][0]['segmentIds']=[]
+  with self.assertRaises(ValueError):apply_review(REPORT,review,SEGMENTS)
+
 if __name__=='__main__':unittest.main()

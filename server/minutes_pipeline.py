@@ -50,16 +50,25 @@ def exact_witness(check,segments):
     if norm(quote) not in norm(segments[i]['text']):raise ValueError('Witness is not in source')
     return i
 
+
+def topic_witness(item,segments):
+    """A topic's selected source list already identifies its witness; do not ask twice."""
+    refs=item.get('segmentIds')
+    if not isinstance(refs,list) or not refs or any(type(i) is not int or not 0<=i<len(segments) for i in refs):
+        raise ValueError('Every item requires valid transcript evidence')
+    if 'segmentId' not in item and 'quote' not in item:item['segmentId']=refs[0]
+    return exact_witness(item,segments)
+
 def audit_schema(draft=None):
     evidence={'segmentId':INTEGER}
     decision=obj({'status':{'type':'string','enum':['agreed','proposed','unsupported']},'reason':STRING,**evidence})
     action=obj({'supported':{'type':'boolean'},'ownerSpeaker':NULLABLE,'dueText':NULLABLE,'reason':STRING,**evidence})
     return obj({'summary':STRING,
-        'missingTopics':arr(obj({**report_schema()['properties']['topics']['items']['properties'],**evidence})),
+        'missingTopics':arr(obj(report_schema()['properties']['topics']['items']['properties'])),
         'missingDecisions':arr(obj({**report_schema()['properties']['decisions']['items']['properties'],**evidence,'reason':STRING})),
         'missingActions':arr(obj({**report_schema()['properties']['actions']['items']['properties'],**evidence,'reason':STRING})),
         'topicRevisions':arr(obj({**({'topicId':{'type':'string','enum':['TOPIC_'+str(i) for i in range(len(draft['topics']))]}} if draft is not None and draft['topics'] else {'index':INTEGER}),
-            'summary':STRING,'segmentIds':report_schema()['properties']['topics']['items']['properties']['segmentIds'],**evidence})),
+            'summary':STRING,'segmentIds':report_schema()['properties']['topics']['items']['properties']['segmentIds']})),
         'decisions':obj({'D'+str(i):decision for i in range(len(draft['decisions']))}) if draft is not None else arr(obj({'index':INTEGER,**decision['properties']})),
         'actions':obj({'A'+str(i):action for i in range(len(draft['actions']))}) if draft is not None else arr(obj({'index':INTEGER,**action['properties']})),
         'warnings':arr(STRING,15)})
@@ -95,12 +104,12 @@ def apply_review(draft,audit,segments):
             changes.append('مورد جاافتاده با شاهد متن افزوده شد: '+item['text'])
     report['summary']=audit['summary']
     for revision in audit['topicRevisions']:
-        index=int(revision['topicId'].removeprefix('TOPIC_')) if 'topicId' in revision else revision['index'];witness=exact_witness(revision,segments)
+        index=int(revision['topicId'].removeprefix('TOPIC_')) if 'topicId' in revision else revision['index'];witness=topic_witness(revision,segments)
         if type(index) is not int or not 0<=index<len(report['topics']):
             raise ValueError('Invalid topic correction')
         report['topics'][index].update(summary=revision['summary'],segmentIds=list(dict.fromkeys(revision['segmentIds']+[witness]))[-30:])
     for topic in audit['missingTopics']:
-        witness=exact_witness(topic,segments)
+        witness=topic_witness(topic,segments)
         topic['segmentIds']=list(dict.fromkeys(topic['segmentIds']+[witness]))[-30:]
         if not any(norm(x['title'])==norm(topic['title']) for x in report['topics']):
             report['topics'].append({k:topic[k] for k in ('title','summary','segmentIds')})
@@ -295,7 +304,8 @@ def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=Non
         'برای هر تصمیم با شناسه D و هر اقدام با شناسه A، بررسی را زیر کلید دقیق همان شناسه در شیء decisions یا actions بدهید؛ هیچ کلیدی را جا نیندازید. '
         'برای اصلاح موضوعات از topicId دقیق TOPIC استفاده کنید؛ شماره بخش گفت‌وگو را به جای شناسه موضوع ننویسید. '
         'agreed نیازمند نقل‌قول موافقت صریح با همان موضوع و نبود شرط یا بررسی باقی‌مانده است؛ امکان ساخت و اعلام آمادگی proposed است. '
-        'برای هر شاهد فقط segmentId همان بخش اصلی را بدهید؛ quote ننویسید. سرور متن شاهد را عیناً از بخش اصلی برمی‌دارد. برای unsupported هم نزدیک‌ترین شاهد واقعی و علت را بدهید. '
+        'برای missingTopics و topicRevisions همان segmentIds کافی است. برای تصمیم‌ها، اقدامات و موارد تازه آن‌ها، '
+        'segmentId شاهد را هم بدهید؛ quote ننویسید. سرور متن شاهد را عیناً از بخش اصلی برمی‌دارد. برای unsupported هم نزدیک‌ترین شاهد واقعی و علت را بدهید. '
         'برای مسئول اقدام فقط تعهد واقعی همان گوینده را تأیید کنید و در نبود شاهد ownerSpeaker=null بدهید. '
         'dueText باید عبارت موجود در متن باشد؛ تاریخ نسازید. در نبود شاهد null بدهید.',
         {'segments':[{'segmentId':i,'speaker':s.get('speaker'),'text':s['text']} for i,s in enumerate(segments)],
