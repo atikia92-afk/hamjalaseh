@@ -29,7 +29,7 @@ STRING={'type':'string'}
 NULLABLE={'type':['string','null']}
 INTEGER={'type':'integer','minimum':0}
 
-def chunks(segments,max_chars=10000,max_segments=80):
+def chunks(segments,max_chars=6000,max_segments=40):
     output=[];part=[];size=0
     for i,s in enumerate(segments):
         if part and (size+len(s['text'])>max_chars or len(part)>=max_segments):

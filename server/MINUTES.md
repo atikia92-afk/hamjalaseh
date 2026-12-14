@@ -16,6 +16,8 @@ Verification on 2026-12-13: 68 Python tests and five Node suites passed. A priva
 
 ## Reviewed minutes (review-v2)
 
+Source chunks are bounded to 40 turns or 6,000 characters, whichever comes first (a single longer turn remains intact). This reduces dense intermediate responses while preserving every source turn and its global segment ID. Transcript-wide composition, gap checking and semantic review remain unchanged.
+
 Validated model stages are checkpointed in private SQLite, keyed by job, provider/model and a digest of the stage prompt/schema/input. Retrying a failed job reuses validated earlier stages; invalid responses are never checkpointed. Checkpoints expire with the 24-hour source job and are never returned by the API. Operational validation diagnostics contain only stage names and allowlisted failure categories, without quotes, transcript text or credentials. Decision/action verdicts and coverage-gap verdicts use required stable object keys; topic corrections use enumerated topic IDs.
 
 The reviewer selects witness segment IDs; the backend obtains witness quotes directly from the original transcript, rather than asking the model to copy them. Approval and conditional-language guards examine the complete source witness. This prevents invented or accidentally paraphrased quotes and preserves conditions that might be omitted from a short quotation.

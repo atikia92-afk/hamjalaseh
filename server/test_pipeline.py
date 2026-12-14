@@ -28,6 +28,14 @@ def audit():
   'warnings':[]}
 
 class PipelineTests(unittest.TestCase):
+ def test_default_chunks_bound_dense_context_without_losing_global_ids(self):
+  segments=[{'speaker':'S1','start':i,'text':'متن گفت‌وگو'} for i in range(95)]
+  parts=chunks(segments)
+  self.assertEqual([len(p) for p in parts],[40,40,15])
+  self.assertEqual([s['segmentId'] for p in parts for s in p],list(range(95)))
+  dense=[{'speaker':'S1','start':i,'text':'الف '*1000} for i in range(5)]
+  self.assertTrue(all(sum(len(s['text']) for s in p)<=6000 for p in chunks(dense)))
+
  def test_chunks_cover_every_segment_once_with_original_ids(self):
   parts=chunks(SEGMENTS,max_chars=60,max_segments=2)
   self.assertEqual([s['segmentId'] for p in parts for s in p],list(range(len(SEGMENTS))))
