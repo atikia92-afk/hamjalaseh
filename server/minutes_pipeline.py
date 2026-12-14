@@ -179,7 +179,8 @@ def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=Non
     update=progress or (lambda message:None)
     def checked(prompt,data,schema,name,validate,source_ids=None):
         source_ids=list(range(len(segments)) if source_ids is None else source_ids)
-        schema=bounded_evidence_schema(schema,source_ids)
+        reference_limit=8 if name=='coverage_meeting' else 5
+        schema=bounded_evidence_schema(schema,source_ids,max_refs=reference_limit)
         # Presentation preferences belong to the final report, not intermediate extraction.
         stage_rules=[x for x in (preferences or {}).get('rules',[]) if name in ('compose_meeting','review_meeting') or x['kind']!='style']
         if stage_rules:
@@ -191,14 +192,14 @@ def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=Non
             saved=checkpoint(key,None)
             if saved is not None:
                 try:
-                    validate_evidence_bounds(saved,source_ids)
+                    validate_evidence_bounds(saved,source_ids,max_refs=reference_limit)
                     return validate(saved)
                 except (ValueError,KeyError,IndexError,TypeError):pass
         for attempt in range(2):
             try:
                 request=(repair_complete or complete) if attempt else complete
                 raw=request(prompt,data,schema,name)
-                validate_evidence_bounds(raw,source_ids)
+                validate_evidence_bounds(raw,source_ids,max_refs=reference_limit)
                 result=validate(raw)
                 if checkpoint:checkpoint(key,raw)
                 return result
@@ -255,8 +256,10 @@ def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=Non
     gaps=coverage_gaps(draft,segments);gap_changes=[]
     for offset in range(0,len(gaps),16):
         batch=gaps[offset:offset+16];by_gap={x['id']:set(x['indices']) for x in batch}
-        gap_schema=obj({'gaps':obj({identifier:obj({'important':{'type':'boolean'},'title':STRING,'summary':STRING,
-            'segmentIds':{'type':'array','items':INTEGER}}) for identifier in by_gap})})
+        gap_schema=obj({'gaps':obj({identifier:{'type':'object','additionalProperties':False,'required':['important'],
+            'properties':{'important':{'type':'boolean'},'title':STRING,'summary':STRING,
+            'segmentIds':{'type':'array','maxItems':len(by_gap[identifier]),'items':{'type':'integer','enum':sorted(by_gap[identifier])}}}}
+            for identifier in by_gap})})
         update('بررسی بخش‌های بدون ارجاع و نیازهای جاافتاده…')
         def check_gaps(value):
             items=value.get('gaps')
@@ -272,8 +275,9 @@ def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=Non
         items=checked(RULES+'این بخش‌ها در ارجاع‌های پیش‌نویس پوشش ندارند. برای هر id دقیقاً یک بررسی زیر کلید همان شناسه در شیء gaps بدهید. '
             'هر خواسته کاربردی، قابلیت محصول، نیاز به نگهداری اطلاعات و تاریخچه، محدودیت، گزینه یا کار مهم را important=true ثبت کنید. '
             'گپ را صرفاً به دلیل کوتاه بودن یا آمدن نزدیک انتهای جلسه بی‌اهمیت ندانید. '
-            'برای گفت‌وگوی روزمره یا مطلبی که واقعاً در موضوعات موجود پوشش دارد important=false و متن خالی بدهید. '
-            'برای مورد مهم، عنوان دقیق و شرح کوتاه با ارجاع به همین گپ بنویسید؛ نیاز را به پرسش یا هشدار منتقل نکنید.',
+            'برای گفت‌وگوی روزمره یا مطلبی که واقعاً در موضوعات موجود پوشش دارد فقط important=false کافی است. '
+            'برای important=true هر سه فیلد title و summary و segmentIds لازم‌اند؛ عنوان دقیق و شرح کوتاه با حداکثر ۸ ارجاع '
+            'فقط از شماره‌های همان گپ بدهید؛ نیاز را به پرسش یا هشدار منتقل نکنید.',
             {'existingTopics':draft['topics'],'gaps':batch},gap_schema,'coverage_meeting',check_gaps)
         for item in items:
             if not item['important']:continue

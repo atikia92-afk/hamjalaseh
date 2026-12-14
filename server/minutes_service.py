@@ -118,10 +118,16 @@ def bounded_evidence_schema(schema,segment_ids,max_refs=5):
         result={k:visit(v) for k,v in value.items()}
         properties=result.get('properties',{})
         if 'segmentIds' in properties:
-            minimum=properties['segmentIds'].get('minItems',0)
-            properties['segmentIds']={'type':'array','minItems':minimum,'maxItems':min(max_refs,len(ids)),
-                'items':{'type':'integer','enum':ids}}
-        if 'segmentId' in properties:properties['segmentId']={'type':'integer','enum':ids}
+            original=properties['segmentIds'];minimum=original.get('minItems',0)
+            existing=original.get('items',{}).get('enum',ids)
+            permitted=[i for i in ids if i in existing]
+            if not permitted:raise ValueError('Empty source ID intersection')
+            properties['segmentIds']={'type':'array','minItems':minimum,'maxItems':min(max_refs,len(permitted)),
+                'items':{'type':'integer','enum':permitted}}
+        if 'segmentId' in properties:
+            permitted=[i for i in ids if i in properties['segmentId'].get('enum',ids)]
+            if not permitted:raise ValueError('Empty source ID intersection')
+            properties['segmentId']={'type':'integer','enum':permitted}
         return result
     return visit(schema)
 

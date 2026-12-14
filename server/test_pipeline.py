@@ -169,6 +169,23 @@ class PipelineTests(unittest.TestCase):
   self.assertTrue(any(x['title']=='حافظه دستیار' for x in report['topics']))
   self.assertEqual(report['quality']['coverageGaps'],1)
 
+ def test_unimportant_gap_needs_only_an_explicit_false_verdict(self):
+  segments=copy.deepcopy(SEGMENTS)+[{'speaker':'S2','start':31+i,'text':'تکرار کوتاه'} for i in range(3)]
+  def complete(prompt,data,schema,name):
+   if name=='extract_meeting':return copy.deepcopy(REPORT)
+   if name=='compose_meeting':
+    result=copy.deepcopy(REPORT)
+    for i,t in enumerate(result['topics']):t['inventoryIds']=['T'+str(i)]
+    return result
+   if name=='coverage_meeting':
+    item=schema['properties']['gaps']['properties']['G0']
+    self.assertEqual(item['required'],['important'])
+    self.assertEqual(item['properties']['segmentIds']['items']['enum'],[5,6,7])
+    return {'gaps':{'G0':{'important':False}}}
+   return audit()
+  result=run_pipeline(segments,complete)
+  self.assertEqual(result['quality']['coverageGaps'],1);self.assertTrue(result['quality']['reviewed'])
+
  def test_review_uses_stable_required_ids_instead_of_model_row_numbers(self):
   from minutes_pipeline import audit_schema
   schema=audit_schema(REPORT)

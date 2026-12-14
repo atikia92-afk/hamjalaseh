@@ -49,6 +49,13 @@ class EvidenceBoundsTests(unittest.TestCase):
   for ids in ([],[True],[-1],['1']):
    with self.assertRaises(ValueError):bounded_evidence_schema(schema,ids)
 
+ def test_gap_keeps_its_own_ids_and_can_cite_its_eight_turns(self):
+  schema={'type':'object','properties':{'segmentIds':{'type':'array','items':{'type':'integer','enum':list(range(80,88))}}}}
+  refs=bounded_evidence_schema(schema,range(195),max_refs=8)['properties']['segmentIds']
+  self.assertEqual(refs['items']['enum'],list(range(80,88)));self.assertEqual(refs['maxItems'],8)
+  validate_evidence_bounds({'segmentIds':list(range(80,88))},range(195),max_refs=8)
+  with self.assertRaises(ValueError):bounded_evidence_schema(schema,[1,2])
+
  def test_pipeline_rejects_provider_ignoring_bounds_after_one_repair(self):
   calls=[]
   def bad(prompt,data,schema,name):
