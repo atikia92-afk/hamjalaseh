@@ -3,7 +3,7 @@ import copy
 import hashlib
 import json
 import re
-from minutes_service import MinutesError,report_schema,validate_report
+from minutes_service import MinutesError,report_schema,validate_report,bounded_evidence_schema,validate_evidence_bounds
 
 VERSION='review-v2'
 class ReviewFailure(ValueError):
@@ -177,7 +177,9 @@ def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=Non
     if sum(len(s['text']) for s in segments)>180000:
         raise MinutesError('minutes_long','متن جلسه بیش از ظرفیت این تحلیل است؛ آن را به جلسه‌های کوتاه‌تر تقسیم کنید.',400)
     update=progress or (lambda message:None)
-    def checked(prompt,data,schema,name,validate):
+    def checked(prompt,data,schema,name,validate,source_ids=None):
+        source_ids=list(range(len(segments)) if source_ids is None else source_ids)
+        schema=bounded_evidence_schema(schema,source_ids)
         # Presentation preferences belong to the final report, not intermediate extraction.
         stage_rules=[x for x in (preferences or {}).get('rules',[]) if name in ('compose_meeting','review_meeting') or x['kind']!='style']
         if stage_rules:
@@ -188,12 +190,16 @@ def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=Non
         if checkpoint:
             saved=checkpoint(key,None)
             if saved is not None:
-                try:return validate(saved)
+                try:
+                    validate_evidence_bounds(saved,source_ids)
+                    return validate(saved)
                 except (ValueError,KeyError,IndexError,TypeError):pass
         for attempt in range(2):
             try:
                 request=(repair_complete or complete) if attempt else complete
-                raw=request(prompt,data,schema,name);result=validate(raw)
+                raw=request(prompt,data,schema,name)
+                validate_evidence_bounds(raw,source_ids)
+                result=validate(raw)
                 if checkpoint:checkpoint(key,raw)
                 return result
             except MinutesError as error:
@@ -216,7 +222,7 @@ def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=Non
             'شناسه‌ها سراسری هستند؛ فقط از شناسه‌های همین بخش استفاده کنید. حداکثر ۱۲ موضوع، با توضیح کوتاه و بدون تکرار بنویسید. '
             'این خروجی میانی باید فشرده باشد: summary کل بخش حداکثر ۳۰۰ نویسه، شرح هر موضوع فقط یک جمله حداکثر ۱۸۰ نویسه '
             'و متن هر تصمیم، اقدام و پرسش حداکثر ۱۸۰ نویسه باشد. برای هر مورد فقط ۱ تا ۵ شناسه شاهد کلیدی بدهید. '
-            'نقل کامل گفتگو و تکرار یک موضوع را ننویسید؛ این محدودیت اختصار فقط برای استخراج میانی است.',part,report_schema(),'extract_meeting',check_extract)
+            'نقل کامل گفتگو و تکرار یک موضوع را ننویسید؛ این محدودیت اختصار فقط برای استخراج میانی است.',part,report_schema(),'extract_meeting',check_extract,source_ids=allowed)
         extracts.append(extracted)
         for topic in extracted['topics']:inventory.append({'id':'T'+str(len(inventory)),**topic})
     if len(inventory)>40:raise MinutesError('minutes_long','موضوعات جلسه برای یک گزارش زیاد است؛ جلسه را به بخش‌های کوتاه‌تر تقسیم کنید.',400)

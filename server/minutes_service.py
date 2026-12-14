@@ -1,6 +1,7 @@
 """Evidence-linked Persian minutes. Credentials stay in the private state directory."""
 import hashlib
 import json
+import math
 import re
 import urllib.error
 import urllib.request
@@ -13,6 +14,7 @@ class MinutesError(Exception):
         self.code, self.status = code, status
 
 CLOUDFLARE_MODEL='@cf/google/gemma-4-26b-a4b-it'
+REPORT_STAGES={'extract_meeting','compose_meeting','coverage_meeting','review_meeting'}
 
 def provider_settings(config):
     provider=config.get('provider','openai')
@@ -104,13 +106,92 @@ def report_schema():
         'warnings':{'type':'array','items':string}})
 
 
+def bounded_evidence_schema(schema,segment_ids,max_refs=5):
+    """Constrain decoding to real source IDs and short witness lists, without mutating input."""
+    ids=list(segment_ids)
+    if not ids or any(type(i) is not int or i<0 for i in ids) or type(max_refs) is not int or max_refs<1:
+        raise ValueError('Invalid source ID bounds')
+    ids=sorted(set(ids))
+    def visit(value):
+        if isinstance(value,list):return [visit(x) for x in value]
+        if not isinstance(value,dict):return value
+        result={k:visit(v) for k,v in value.items()}
+        properties=result.get('properties',{})
+        if 'segmentIds' in properties:
+            minimum=properties['segmentIds'].get('minItems',0)
+            properties['segmentIds']={'type':'array','minItems':minimum,'maxItems':min(max_refs,len(ids)),
+                'items':{'type':'integer','enum':ids}}
+        if 'segmentId' in properties:properties['segmentId']={'type':'integer','enum':ids}
+        return result
+    return visit(schema)
+
+
+def validate_evidence_bounds(value,segment_ids,max_refs=5):
+    """Recheck locally even if an upstream decoder ignores JSON Schema constraints."""
+    allowed=set(segment_ids)
+    def visit(item):
+        if isinstance(item,list):
+            for child in item:visit(child)
+        elif isinstance(item,dict):
+            if 'segmentIds' in item:
+                refs=item['segmentIds']
+                if not isinstance(refs,list) or len(refs)>max_refs or any(type(i) is not int or i not in allowed for i in refs):
+                    raise ValueError('Invalid source reference bounds')
+            if 'segmentId' in item and (type(item['segmentId']) is not int or item['segmentId'] not in allowed):
+                raise ValueError('Invalid source reference bounds')
+            for child in item.values():visit(child)
+    visit(value)
+
+
+def validate_json_schema(value,schema):
+    """Validate the bounded JSON Schema subset emitted by Ashvin, without coercion."""
+    def visit(item,spec):
+        types=spec.get('type');types=types if isinstance(types,list) else [types] if types else []
+        valid={'object':isinstance(item,dict),'array':isinstance(item,list),'string':isinstance(item,str),
+            'integer':type(item) is int,'number':type(item) is int or (type(item) is float and math.isfinite(item)),
+            'boolean':type(item) is bool,'null':item is None}
+        if types and not any(valid.get(t,False) for t in types):raise ValueError('Invalid model output schema')
+        if 'enum' in spec and not any(type(item) is type(x) and item==x for x in spec['enum']):
+            raise ValueError('Invalid model output schema')
+        if isinstance(item,dict):
+            properties=spec.get('properties',{})
+            if not set(spec.get('required',[]))<=set(item):raise ValueError('Invalid model output schema')
+            if spec.get('additionalProperties') is False and not set(item)<=set(properties):raise ValueError('Invalid model output schema')
+            for key,child in item.items():
+                if key in properties:visit(child,properties[key])
+        elif isinstance(item,list):
+            if not spec.get('minItems',0)<=len(item)<=spec.get('maxItems',len(item)):
+                raise ValueError('Invalid model output schema')
+            for child in item:visit(child,spec.get('items',{}))
+        elif isinstance(item,str):
+            if not spec.get('minLength',0)<=len(item)<=spec.get('maxLength',len(item)):
+                raise ValueError('Invalid model output schema')
+        elif type(item) in (int,float):
+            if item<spec.get('minimum',item) or item>spec.get('maximum',item):raise ValueError('Invalid model output schema')
+    visit(value,schema)
+
+
+def json_object_content(content):
+    if not isinstance(content,str):raise ValueError('Missing JSON content')
+    text=content.strip()
+    # Accept a single complete JSON code fence, never salvage partial/truncated output.
+    match=re.fullmatch(r'```(?:json)?\s*\n([\s\S]*?)\n```',text)
+    return json.loads(match.group(1) if match else text)
+
+
 def request_json(config, prompt, data, schema, name='meeting_minutes', output_budget=None):
     """One bounded request; never log content/credentials or silently change providers."""
     provider,endpoint,model=provider_settings(config)
-    if provider=='cloudflare':
-        # Keep the decoding grammar small; cardinality and IDs are checked locally.
+    original_schema=schema
+    text_json=provider=='cloudflare' and name in REPORT_STAGES
+    if provider=='cloudflare' and not text_json:
+        # Keep generic grammar small, but never remove bounds on source references:
+        # an unrestricted integer array can degenerate into endless counting.
         def simple(value):
-            if isinstance(value,dict):return {k:simple(v) for k,v in value.items() if k not in ('minItems','maxItems','minimum')}
+            if isinstance(value,dict):
+                bounded_refs=value.get('type')=='array' and value.get('items',{}).get('type')=='integer' and 'enum' in value.get('items',{})
+                omitted=('minimum',) if bounded_refs else ('minItems','maxItems','minimum')
+                return {k:simple(v) for k,v in value.items() if k not in omitted}
             if isinstance(value,list):return [simple(v) for v in value]
             return value
         schema=simple(schema)
@@ -121,6 +202,13 @@ def request_json(config, prompt, data, schema, name='meeting_minutes', output_bu
     payload={'model':model,'temperature':0.2,'max_tokens':budget,
              'response_format':{'type':'json_schema','json_schema':{'name':name,'strict':True,'schema':schema}},
              'messages':[{'role':'system','content':prompt},{'role':'user','content':json.dumps(data,ensure_ascii=False)}]}
+    if text_json:
+        # Gemma's constrained decoder can loop on integer arrays or JSON whitespace.
+        # Generate JSON normally, then enforce the full contract locally instead.
+        payload.pop('response_format')
+        payload['messages'][0]['content']+=('\nفقط یک شیء JSON کامل و فشرده مطابق قالب زیر بدهید. '
+            'هیچ Markdown، کدبلاک یا توضیح بیرون JSON ننویسید. فقط از شماره‌های مجاز استفاده کنید.\nJSON Schema:\n'
+            +json.dumps(original_schema,ensure_ascii=False,separators=(',',':')))
     if provider=='cloudflare':
         payload['max_completion_tokens']=payload.pop('max_tokens')
         payload['store']=False
@@ -138,8 +226,9 @@ def request_json(config, prompt, data, schema, name='meeting_minutes', output_bu
                 print(json.dumps({'event':'minutes_incomplete_output','stage':name,
                     'reason':'length' if output.get('finish_reason')=='length' else 'incomplete'}),flush=True)
                 raise ValueError('Incomplete response')
-            value=json.loads(output['message']['content'])
+            value=json_object_content(output['message']['content'])
             if not isinstance(value,dict):raise ValueError('Expected object')
+            validate_json_schema(value,original_schema)
             return value
     except urllib.error.HTTPError as error:
         code='minutes_quota' if error.code==429 else 'minutes_provider'
@@ -147,7 +236,7 @@ def request_json(config, prompt, data, schema, name='meeting_minutes', output_bu
         raise MinutesError(code,message) from None
     except TimeoutError:
         raise MinutesError('minutes_timeout','زمان پاسخ‌گویی مدل تحلیل متن تمام شد؛ دوباره تلاش کنید. پیش‌نویس قبلی حفظ شده است.',502) from None
-    except (OSError,ValueError,KeyError,IndexError):
+    except (OSError,ValueError,KeyError,IndexError,RecursionError):
         raise MinutesError('minutes_output','خروجی تحلیل متن کامل یا معتبر نبود؛ پیش‌نویس قبلی حفظ شده است.',502) from None
 
 
@@ -158,7 +247,8 @@ def generate_report(directory, segments, progress=None, checkpoint=None, prefere
     config=load_config(directory)
     try:
         provider,endpoint,model=provider_settings(config)
-        cache=(lambda key,value:checkpoint(provider+':'+model+':'+key,value)) if checkpoint else None
+        format_version='json-text-v1' if provider=='cloudflare' else 'json-schema-v1'
+        cache=(lambda key,value:checkpoint(provider+':'+model+':'+format_version+':'+key,value)) if checkpoint else None
         complete=lambda prompt,data,schema,name:request_json(config,prompt,data,schema,name)
         repair=lambda prompt,data,schema,name:request_json(config,prompt,data,schema,name,output_budget=4000 if name=='extract_meeting' else None)
         report=run_pipeline(segments,complete,progress,cache,preferences,repair_complete=repair)
