@@ -16,6 +16,8 @@ Verification on 2026-12-13: 68 Python tests and five Node suites passed. A priva
 
 ## Reviewed minutes (review-v2)
 
+Generated prose uses direct, topic-centred minutes rather than speaker narration (for example, “طبق توضیح گوینده”). Unverified technical/security/legal claims must retain their status as proposals, possibilities or unverified claims; removing attribution does not establish them as facts. Original transcript quotations and anonymous speaker IDs remain unchanged for evidence and action ownership. This changes the instructions supplied to the configured model, not its weights. A private approved style preference can reinforce this convention for future jobs.
+
 ### Bound source references
 
 The long-report failure had two captured forms: extending a `segmentIds` array into hundreds of sequential integers, and repeating JSON whitespace indefinitely between fields. Both exhausted the output budget. The adapter had also removed reference-array bounds. Raising token budgets or shrinking chunks did not address these generation loops. Similar Gemma constrained-decoding failures are documented in the [vLLM model tracker](https://github.com/vllm-project/vllm/issues/40080).
