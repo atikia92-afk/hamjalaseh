@@ -11,7 +11,7 @@ function app(legacy='',authorized=false){
    if(url.endsWith('/session')&&options.method==='POST')authorized=true;
    return {ok:true,status:200,json:async()=>url.endsWith('/status')?{configured:true}:{authorized}};
  };
- vm.createContext(context);vm.runInContext(source,context);
+ vm.createContext(context);vm.runInContext(source,context);vm.runInContext(fs.readFileSync(__dirname+'/../dist/minutes.js','utf8'),context);
  return {context,nodes,calls,storage,run:code=>vm.runInContext(code,context)};
 }
 (async()=>{
