@@ -1,5 +1,13 @@
 # Private minutes processing
 
+## Persistent meeting links
+
+`GET /workspace` and revision-checked `POST /workspace` use the same private owner session as processing. The workspace stores real meetings, participant names/maps, transcript, report versions and follow-ups independently of temporary jobs. Demo meetings, audio blobs and voice samples are excluded. Anonymous requests and foreign origins are rejected; responses are not cached. The SQLite state directory remains private. A maximum of 20 previous workspace revisions is retained for recovery; this is not an off-server backup.
+
+The client migrates local real meetings after authentication, recovers meetings in another authenticated browser, and performs entity-level three-way merging against an immutable last-synced baseline. Conflicting entity edits require explicit resolution with a local backup; a stale revision cannot overwrite newer data. Audio remains local and audio playback can therefore be unavailable on another device. `/connect?meeting=<id>` returns to the requested meeting after sign-in; redirect destinations are restricted to the Ashvin meeting route. Processing credentials and workspace contents are never included in the public repository or meeting URL.
+
+Checks: `python3 -m unittest -q test_workspace` and `node server/test_workspace_frontend.cjs`, alongside existing processing, minutes, learning and attendee tests.
+
 ## Owner-approved preferences
 
 The single-owner deployment now supports a private writing-preference profile, not fine-tuning. `GET /learning` and `POST /learning` require the existing owner credential or private processing session. The demo has no learning controls, and anonymous API access is rejected. This profile belongs to this one private workspace; do not offer processing sessions to unrelated customers without adding tenant isolation.

@@ -16,12 +16,14 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import html
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie, CookieError
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 from minutes_service import configured as minutes_configured, provider_name, generate_report, source_digest, validate_report, MinutesError
 from minutes_learning import LearningStore,suggest_rules
+from meeting_store import MeetingStore,WorkspaceError
 
 UPLOAD_CHUNK = 256 * 1024
 PROVIDER_URL = "https://eu1.asr.api.speechmatics.com/v2"
@@ -138,6 +140,7 @@ class SpeechService:
         self.db.execute('CREATE TABLE IF NOT EXISTS minutes_progress (job_id TEXT PRIMARY KEY, message TEXT)')
         self.db.execute('CREATE TABLE IF NOT EXISTS minutes_steps (job_id TEXT, step_key TEXT, value TEXT, PRIMARY KEY(job_id,step_key))')
         self.learning=LearningStore(self.db,self.lock)
+        self.workspace=MeetingStore(self.db,self.lock)
         self.db.execute("UPDATE minutes_tasks SET status='queued' WHERE status='running'")
         self.db.execute("UPDATE jobs SET status='failed', error=? WHERE status='submitting'",
                         ("ارسال قبلی کامل نشد؛ وضعیت آن را در حساب Speechmatics بررسی کنید.",))
@@ -572,11 +575,14 @@ def handler_for(service, allowed_origins):
                                         "maxUploadMB": None, "authRequired": True, "retentionHours": 24,
                                         "minutesConfigured":minutes_configured(service.directory),"minutesProvider":provider_name(service.directory),"minutesVersion":"review-v2","learningAvailable":True})
             if self.command == 'GET' and route == '/connect':
+                target=parse_qs(urlsplit(self.path).query).get('meeting',[''])[0]
+                target=target if re.fullmatch(r'[A-Za-z0-9_-]{1,100}',target) else ''
                 body = ('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8">'
                         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-                        '<title>اتصال خصوصی آزمایش اشوین</title><body><main>'
-                        '<h1>فعال‌کردن دسترسی آزمایش</h1><p>این صفحه فقط برای صاحب اپ است. کلید Speechmatics را اینجا وارد نکنید.</p>'
-                        '<form method="post"><label>کد خصوصی مدیریت <input type="password" name="code" required autocomplete="off"></label>'
+                        '<title>ورود به فضای خصوصی اشوین</title><body><main>'
+                        '<h1>ورود به فضای خصوصی اشوین</h1><p>برای مشاهده جلسات خود، کد ورود خصوصی اشوین را وارد کنید. کلید Speechmatics را اینجا وارد نکنید.</p>'
+                        '<form method="post"><label>کد ورود خصوصی <input type="password" name="code" required autocomplete="off"></label>'
+                        '<input type="hidden" name="meeting" value="'+html.escape(target,quote=True)+'">'
                         '<button type="submit">فعال‌کردن این مرورگر</button></form></main></body></html>').encode()
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
@@ -592,23 +598,30 @@ def handler_for(service, allowed_origins):
             if self.command == 'POST' and route in ('/session', '/connect'):
                 authorization = self.headers.get('Authorization', '')
                 if route == '/connect':
-                    code = parse_qs(self.body(4096).decode()).get('code', [''])[0]
+                    form=parse_qs(self.body(4096).decode())
+                    code = form.get('code', [''])[0]
                     authorization = 'Bearer ' + code
                 service.authenticate(authorization, self.client_address[0])
                 cookie = (SESSION_COOKIE + '=' + service.create_session() + '; Path=/api/ashvin/; '
                           'Max-Age=' + str(SESSION_AGE) + '; Secure; HttpOnly; SameSite=Strict')
                 headers = {'Set-Cookie': cookie, 'Referrer-Policy': 'no-referrer'}
                 if route == '/connect':
-                    headers['Location'] = 'https://ashvin.atiekiaee.ir/#upload'
+                    target=form.get('meeting',[''])[0]
+                    headers['Location'] = 'https://ashvin.atiekiaee.ir/#'+('meeting/'+target if re.fullmatch(r'[A-Za-z0-9_-]{1,100}',target) else 'upload')
                     return self.reply(303, headers=headers)
                 return self.reply(200, {'authorized': True}, headers=headers)
             # Browser sessions can process audio, but never change provider credentials.
-            processing_route = route in ('/jobs','/text-jobs','/learning','/learning/suggestions') or bool(re.fullmatch(r'/jobs/[a-f0-9-]{36}(?:/minutes)?', route))
+            processing_route = route in ('/jobs','/text-jobs','/learning','/learning/suggestions','/workspace') or bool(re.fullmatch(r'/jobs/[a-f0-9-]{36}(?:/minutes)?', route))
             if not (processing_route and service.session_authorized(self.headers.get('Cookie', ''))):
                 service.authenticate(self.headers.get("Authorization", ""), self.client_address[0])
             if self.command == "GET" and route == "/access":
                 # This deployment has one owner credential, never a public/user grant.
                 return self.reply(200, {"authorized": True, "role": "admin"})
+            if route=='/workspace' and self.command=='GET':return self.reply(200,service.workspace.get())
+            if route=='/workspace' and self.command=='POST':
+                try:data=json.loads(self.body(12*1024*1024))
+                except (ValueError,UnicodeError):raise ServiceError(400,'json','اطلاعات فضای کاری معتبر نیست.')
+                return self.reply(200,service.workspace.replace(data))
             if self.command == "POST" and route == "/config":
                 try:
                     data = json.loads(self.body(12000))
@@ -644,7 +657,7 @@ def handler_for(service, allowed_origins):
             self.connection.settimeout(300)  # Idle timeout, not a total upload-duration limit.
             try:
                 self.dispatch()
-            except MinutesError as error:
+            except (MinutesError,WorkspaceError) as error:
                 self.reply(error.status, {"error":error.code,"message":str(error)})
             except ServiceError as error:
                 self.reply(error.status, {"error": error.code, "message": error.message})
