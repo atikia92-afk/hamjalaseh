@@ -6,6 +6,8 @@
 
 The client migrates local real meetings after authentication, recovers meetings in another authenticated browser, and performs entity-level three-way merging against an immutable last-synced baseline. Conflicting entity edits require explicit resolution with a local backup; a stale revision cannot overwrite newer data. Audio remains local and audio playback can therefore be unavailable on another device. `/connect?meeting=<id>` returns to the requested meeting after sign-in; redirect destinations are restricted to the Ashvin meeting route. Processing credentials and workspace contents are never included in the public repository or meeting URL.
 
+The private sign-in form accepts either the existing owner code or its local UTF-8 text file (up to 4 KiB). File sign-in verifies against the same stored credential hash and creates the same scoped session; it does not create a new credential. The upload is bounded, read only in memory and never persisted or logged. Both form formats preserve the meeting return route.
+
 Checks: `python3 -m unittest -q test_workspace` and `node server/test_workspace_frontend.cjs`, alongside existing processing, minutes, learning and attendee tests.
 
 ## Owner-approved preferences

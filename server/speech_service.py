@@ -17,6 +17,8 @@ import urllib.error
 import urllib.request
 import uuid
 import html
+from email.parser import BytesParser
+from email.policy import default as email_policy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie, CookieError
 from pathlib import Path
@@ -563,6 +565,28 @@ def handler_for(service, allowed_origins):
                 raise ServiceError(400, 'empty_audio', 'یک فایل صوتی غیرخالی انتخاب کنید.')
             return AudioSource(self.rfile, length)
 
+        def connect_form(self):
+            content_type=self.headers.get('Content-Type','')
+            if content_type.split(';')[0].strip()!='multipart/form-data':
+                return parse_qs(self.body(4096).decode())
+            raw=self.body(12000)
+            message=BytesParser(policy=email_policy).parsebytes(('Content-Type: '+content_type+'\r\nMIME-Version: 1.0\r\n\r\n').encode()+raw)
+            if not message.is_multipart():raise ServiceError(400,'connect_form','فرم ورود معتبر نیست.')
+            values={};file_text=''
+            for part in message.iter_parts():
+                name=part.get_param('name',header='content-disposition')
+                if name not in ('code','meeting','codefile') or name in values:raise ServiceError(400,'connect_form','فرم ورود معتبر نیست.')
+                value=part.get_payload(decode=True)
+                if not isinstance(value,bytes) or len(value)>4096:raise ServiceError(400,'connect_form','فایل ورود باید متنی و کوچک‌تر از ۴ کیلوبایت باشد.')
+                try:text=value.decode('utf-8-sig')
+                except UnicodeError:raise ServiceError(400,'connect_form','فایل کد ورود متنی معتبر نیست.')
+                values[name]=[text]
+                if name=='codefile':file_text=text
+            if not values.get('code',[''])[0].strip() and file_text:
+                candidates=re.findall(r'[A-Za-z0-9_-]{8,128}',file_text)[:64]
+                values['code']=[next((s for s in candidates if hmac.compare_digest(hashlib.sha256(s.encode()).hexdigest(),service.access_hash)),'')]
+            return values
+
         def dispatch(self):
             origin = self.headers.get("Origin", "")
             route = urlsplit(self.path).path.rstrip("/")
@@ -581,7 +605,9 @@ def handler_for(service, allowed_origins):
                         '<meta name="viewport" content="width=device-width, initial-scale=1">'
                         '<title>ورود به فضای خصوصی اشوین</title><body><main>'
                         '<h1>ورود به فضای خصوصی اشوین</h1><p>برای مشاهده جلسات خود، کد ورود خصوصی اشوین را وارد کنید. کلید Speechmatics را اینجا وارد نکنید.</p>'
-                        '<form method="post"><label>کد ورود خصوصی <input type="password" name="code" required autocomplete="off"></label>'
+                        '<form method="post" enctype="multipart/form-data"><label>کد ورود خصوصی <input type="password" name="code" autocomplete="off"></label>'
+                        '<p><label>یا فایل کد ورود خصوصی <input type="file" name="codefile" accept=".txt,text/plain"></label></p>'
+                        '<p>یکی از دو روش را انتخاب کنید. فایل ورود فقط برای تأیید همین دسترسی خوانده می‌شود و ذخیره نمی‌شود.</p>'
                         '<input type="hidden" name="meeting" value="'+html.escape(target,quote=True)+'">'
                         '<button type="submit">فعال‌کردن این مرورگر</button></form></main></body></html>').encode()
                 self.send_response(200)
@@ -598,7 +624,7 @@ def handler_for(service, allowed_origins):
             if self.command == 'POST' and route in ('/session', '/connect'):
                 authorization = self.headers.get('Authorization', '')
                 if route == '/connect':
-                    form=parse_qs(self.body(4096).decode())
+                    form=self.connect_form()
                     code = form.get('code', [''])[0]
                     authorization = 'Bearer ' + code
                 service.authenticate(authorization, self.client_address[0])

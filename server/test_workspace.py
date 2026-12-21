@@ -43,4 +43,19 @@ class WorkspaceTests(unittest.TestCase):
    c=http.client.HTTPConnection('127.0.0.1',server.server_port);c.request('POST','/connect','code=test-owner&meeting=meeting-1',{'Content-Type':'application/x-www-form-urlencoded'});r=c.getresponse();r.read();self.assertEqual(r.status,303);self.assertEqual(r.getheader('Location'),'https://ashvin.atiekiaee.ir/#meeting/meeting-1');c.close()
    c=http.client.HTTPConnection('127.0.0.1',server.server_port);c.request('POST','/connect','code=test-owner&meeting=https://evil.invalid',{'Content-Type':'application/x-www-form-urlencoded'});r=c.getresponse();r.read();self.assertEqual(r.getheader('Location'),'https://ashvin.atiekiaee.ir/#upload');c.close()
   finally:server.shutdown();server.server_close()
+ def test_private_code_file_sign_in_uses_existing_credential_without_persisting_it(self):
+  code='file-login-test-only-'+'x'*32;self.service.access_hash=hashlib.sha256(code.encode()).hexdigest()
+  server=ThreadingHTTPServer(('127.0.0.1',0),handler_for(self.service,set()));threading.Thread(target=server.serve_forever,daemon=True).start()
+  def send(file_text,typed=''):
+   boundary='ashvin-test-boundary';parts=[]
+   for name,value in [('code',typed),('meeting','meeting-1'),('codefile',file_text)]:
+    parts.append('--'+boundary+'\r\nContent-Disposition: form-data; name="'+name+'"'+('; filename="private.txt"' if name=='codefile' else '')+'\r\n\r\n'+value+'\r\n')
+   data=(''.join(parts)+'--'+boundary+'--\r\n').encode();c=http.client.HTTPConnection('127.0.0.1',server.server_port);c.request('POST','/connect',data,{'Content-Type':'multipart/form-data; boundary='+boundary});r=c.getresponse();raw=r.read();headers=dict(r.getheaders());status=r.status;c.close();return status,raw,headers
+  try:
+   status,raw,headers=send('کد خصوصی ورود\n'+code+'\nفقط برای اشوین');self.assertEqual(status,303);self.assertIn('HttpOnly',headers['Set-Cookie']);self.assertEqual(headers['Location'],'https://ashvin.atiekiaee.ir/#meeting/meeting-1');self.assertNotIn(code,headers['Location']);self.assertNotIn(code,'\n'.join(self.service.db.iterdump()))
+   self.assertEqual(send('wrong-file-content')[0],401)
+   self.assertEqual(send('')[0],401)
+   self.assertEqual(send('',code)[0],303)
+   self.assertEqual(send('x'*4097)[0],400)
+  finally:server.shutdown();server.server_close()
 if __name__=='__main__':unittest.main()
