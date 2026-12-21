@@ -8,6 +8,8 @@ The client migrates local real meetings after authentication, recovers meetings 
 
 The private sign-in form accepts either the existing owner code or its local UTF-8 text file (up to 4 KiB). File sign-in verifies against the same stored credential hash and creates the same scoped session; it does not create a new credential. The upload is bounded, read only in memory and never persisted or logged. Both form formats preserve the meeting return route.
 
+The login page keeps same-origin referrers so browsers send the expected Origin on its POST, and its form policy permits the fixed redirect back to Ashvin. If an optional audio module is unavailable, `meeting-runtime.js` supplies private session/workspace access and report time formatting without loading that module or uploading audio. Saved meetings remain viewable; audio-specific controls report the unavailable module. Automatic audio submission cannot start in this fallback mode. Normal audio and attendee handling remain unchanged. Check: `node server/test_meeting_runtime.cjs`.
+
 Checks: `python3 -m unittest -q test_workspace` and `node server/test_workspace_frontend.cjs`, alongside existing processing, minutes, learning and attendee tests.
 
 ## Owner-approved preferences

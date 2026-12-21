@@ -52,6 +52,7 @@ class WorkspaceTests(unittest.TestCase):
     parts.append('--'+boundary+'\r\nContent-Disposition: form-data; name="'+name+'"'+('; filename="private.txt"' if name=='codefile' else '')+'\r\n\r\n'+value+'\r\n')
    data=(''.join(parts)+'--'+boundary+'--\r\n').encode();c=http.client.HTTPConnection('127.0.0.1',server.server_port);c.request('POST','/connect',data,{'Content-Type':'multipart/form-data; boundary='+boundary});r=c.getresponse();raw=r.read();headers=dict(r.getheaders());status=r.status;c.close();return status,raw,headers
   try:
+   c=http.client.HTTPConnection('127.0.0.1',server.server_port);c.request('GET','/connect?meeting=meeting-1');r=c.getresponse();r.read();self.assertEqual(r.getheader('Referrer-Policy'),'same-origin');self.assertIn("form-action 'self' https://ashvin.atiekiaee.ir;",r.getheader('Content-Security-Policy'));c.close()
    status,raw,headers=send('کد خصوصی ورود\n'+code+'\nفقط برای اشوین');self.assertEqual(status,303);self.assertIn('HttpOnly',headers['Set-Cookie']);self.assertEqual(headers['Location'],'https://ashvin.atiekiaee.ir/#meeting/meeting-1');self.assertNotIn(code,headers['Location']);self.assertNotIn(code,'\n'.join(self.service.db.iterdump()))
    self.assertEqual(send('wrong-file-content')[0],401)
    self.assertEqual(send('')[0],401)
