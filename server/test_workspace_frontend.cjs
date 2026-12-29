@@ -17,8 +17,17 @@ function client(server,s=initial()){
  await b.c.workspaceResolve(false);assert.equal(b.c.state.meetings.find(x=>x.id==='meeting-1').minutes,'ویرایش الف');assert.ok(b.storage.get('ashvin-workspace-conflict-backup').includes('ویرایش ب'));
  const base=copy(server.data),left=copy(base),right=copy(base);left.meetings[0].minutes='متن تازه';right.decisions[0].done=true;const merged=b.c.workspaceMerge(base,left,right);assert.equal(merged.conflicts.length,0);assert.equal(merged.data.meetings[0].minutes,'متن تازه');assert.equal(merged.data.decisions[0].done,true);
  // A network error cannot replace local notes or mark the link saved.
- b.c.speechRequest=async()=>{throw Error('offline')};const before=JSON.stringify(b.c.state);await b.c.syncWorkspace();assert.equal(b.run('workspacePhase'),'offline');assert.equal(JSON.stringify(b.c.state),before);assert.match(b.c.workspaceBanner(b.c.meeting('meeting-1')),/disabled/);
- b.c.ensureSpeechAccess=async()=>false;b.c.speechAccessState='missing';await b.c.syncWorkspace();assert.equal(b.run('workspacePhase'),'missing');assert.match(b.c.workspaceBanner(null,'meeting'),/connect\?meeting=meeting-1/);
+ b.c.speechRequest=async()=>{throw Error('offline')};const before=JSON.stringify(b.c.state);await b.c.syncWorkspace();assert.equal(b.run('workspacePhase'),'offline');assert.equal(JSON.stringify(b.c.state),before);assert.equal(b.c.workspaceLink(b.c.meeting('meeting-1')),'');assert.match(b.c.workspaceAccount('meeting',b.c.meeting('meeting-1')),/retry/);
+ b.c.ensureSpeechAccess=async()=>false;b.c.speechAccessState='missing';await b.c.syncWorkspace();assert.equal(b.run('workspacePhase'),'missing');assert.match(b.c.workspaceMissing(),/connect\?meeting=meeting-1/);
+ assert.equal(b.c.workspaceLink(b.c.meeting('meeting-1')),'');
+ assert.equal(b.c.workspaceBanner,undefined);
+ const restored=client(server,empty());await restored.c.syncWorkspace(true);
+ assert.match(restored.c.workspaceLink(restored.c.meeting('meeting-1')),/کپی لینک جلسه/);
+ const trimmed=client(copy(server),empty());await trimmed.c.syncWorkspace(true);
+ trimmed.c.state.people.push({id:'local',name:'محلی'});
+ trimmed.c.speechRequest=async()=>({revision:20,data:empty()});await trimmed.c.syncWorkspace(true);
+ assert.equal(trimmed.c.state.meetings.length,0);assert.equal(trimmed.c.state.decisions.length,0);
+ assert.deepEqual(copy(trimmed.c.state.people.map(p=>p.id)),['local'],'retired meeting contacts must disappear without deleting private local contacts');
  // Failed local persistence rolls back a downloaded workspace rather than destroying edits.
  const failed=client(server);failed.c.save=()=>false;const old=JSON.stringify(failed.c.state);assert.throws(()=>failed.c.workspaceApply(empty()),/ذخیره نشد/);assert.equal(JSON.stringify(failed.c.state),old);
  // Applying remote updates keeps voice samples and unrelated sample meetings local.

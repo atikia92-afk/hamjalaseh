@@ -575,7 +575,7 @@ def handler_for(service, allowed_origins):
             values={};file_text=''
             for part in message.iter_parts():
                 name=part.get_param('name',header='content-disposition')
-                if name not in ('code','meeting','codefile') or name in values:raise ServiceError(400,'connect_form','فرم ورود معتبر نیست.')
+                if name not in ('code','meeting','section','codefile') or name in values:raise ServiceError(400,'connect_form','فرم ورود معتبر نیست.')
                 value=part.get_payload(decode=True)
                 if not isinstance(value,bytes) or len(value)>4096:raise ServiceError(400,'connect_form','فایل ورود باید متنی و کوچک‌تر از ۴ کیلوبایت باشد.')
                 try:text=value.decode('utf-8-sig')
@@ -586,6 +586,43 @@ def handler_for(service, allowed_origins):
                 candidates=re.findall(r'[A-Za-z0-9_-]{8,128}',file_text)[:64]
                 values['code']=[next((s for s in candidates if hmac.compare_digest(hashlib.sha256(s.encode()).hexdigest(),service.access_hash)),'')]
             return values
+
+        def login_page(self, fields, status=200, error=''):
+            target=fields.get('meeting',[''])[0]
+            target=target if re.fullmatch(r'[A-Za-z0-9_-]{1,100}',target) else ''
+            section=fields.get('section',[''])[0]
+            section=section if section in ('dashboard','meetings','people','decisions') else 'upload'
+            nonce=secrets.token_urlsafe(18)
+            body = (f'<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8">'
+                    '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                    f'<title>ورود به اشوین</title><style nonce="{nonce}">'
+                    '*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;'
+                    'font:15px/2 Tahoma,sans-serif;color:#183335;background:#f5f8f8;padding:20px}'
+                    'main{background:white;border:1px solid #e1e9e9;border-radius:20px;padding:32px;width:min(100%,420px)}'
+                    'h1{font-size:23px;margin:0 0 20px}button,input{font:inherit;border-radius:10px;width:100%;'
+                    'padding:8px 12px}input{margin:6px 0 14px;border:1px solid #c3d5cf}button{color:white;'
+                    'background:#12685c;border:0;margin-top:18px}summary,button{cursor:pointer}'
+                    'summary,a{color:#12685c;font-size:14px}summary{margin-bottom:10px}p{font-size:13px;'
+                    'color:#577372;margin:0}p[role=alert]{color:#a94440;margin:8px 0}a{display:block;text-align:center;margin-top:14px}'
+                    '</style></head><body><main><h1>ورود به اشوین</h1>'
+                    + ('<p role="alert">'+html.escape(error)+'</p>' if error else '') +
+                    '<form method="post" enctype="multipart/form-data">'
+                    '<label>کد ورود <input type="password" name="code" autocomplete="off" dir="ltr"></label>'
+                    '<details><summary>ورود با فایل کد</summary>'
+                    '<label>فایل کد ورود <input type="file" name="codefile" accept=".txt,text/plain"></label>'
+                    '<p>فایل فقط برای ورود خوانده می‌شود و ذخیره نمی‌شود.</p></details>'
+                    f'<input type="hidden" name="meeting" value="{html.escape(target,quote=True)}">'
+                    f'<input type="hidden" name="section" value="{section}">'
+                    '<button type="submit">ورود</button></form>'
+                    '<a href="https://ashvin.atiekiaee.ir/#dashboard">بازگشت به اشوین</a></main></body></html>').encode()
+            self.send_response(status)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Referrer-Policy', 'same-origin')
+            self.send_header('Content-Security-Policy', f"default-src 'none'; style-src 'nonce-{nonce}'; form-action 'self' https://ashvin.atiekiaee.ir; frame-ancestors 'none'; base-uri 'none'")
+            self.end_headers()
+            self.wfile.write(body)
 
         def dispatch(self):
             origin = self.headers.get("Origin", "")
@@ -599,28 +636,7 @@ def handler_for(service, allowed_origins):
                                         "maxUploadMB": None, "authRequired": True, "retentionHours": 24,
                                         "minutesConfigured":minutes_configured(service.directory),"minutesProvider":provider_name(service.directory),"minutesVersion":"review-v2","learningAvailable":True})
             if self.command == 'GET' and route == '/connect':
-                target=parse_qs(urlsplit(self.path).query).get('meeting',[''])[0]
-                target=target if re.fullmatch(r'[A-Za-z0-9_-]{1,100}',target) else ''
-                body = ('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8">'
-                        '<meta name="viewport" content="width=device-width, initial-scale=1">'
-                        '<title>ورود به فضای خصوصی اشوین</title><body><main>'
-                        '<h1>ورود به فضای خصوصی اشوین</h1><p>برای مشاهده جلسات خود، کد ورود خصوصی اشوین را وارد کنید. کلید Speechmatics را اینجا وارد نکنید.</p>'
-                        '<form method="post" enctype="multipart/form-data"><label>کد ورود خصوصی <input type="password" name="code" autocomplete="off"></label>'
-                        '<p><label>یا فایل کد ورود خصوصی <input type="file" name="codefile" accept=".txt,text/plain"></label></p>'
-                        '<p>یکی از دو روش را انتخاب کنید. فایل ورود فقط برای تأیید همین دسترسی خوانده می‌شود و ذخیره نمی‌شود.</p>'
-                        '<input type="hidden" name="meeting" value="'+html.escape(target,quote=True)+'">'
-                        '<button type="submit">فعال‌کردن این مرورگر</button></form></main></body></html>').encode()
-                self.send_response(200)
-                self.send_header('Content-Type', 'text/html; charset=utf-8')
-                self.send_header('Content-Length', str(len(body)))
-                self.send_header('Cache-Control', 'no-store')
-                # A no-referrer policy can serialize a normal form POST Origin as
-                # null. Keep the origin for this same-origin login form only.
-                self.send_header('Referrer-Policy', 'same-origin')
-                self.send_header('Content-Security-Policy', "default-src 'none'; form-action 'self' https://ashvin.atiekiaee.ir; frame-ancestors 'none'; base-uri 'none'")
-                self.end_headers()
-                self.wfile.write(body)
-                return
+                return self.login_page(parse_qs(urlsplit(self.path).query))
             if self.command == 'GET' and route == '/session':
                 return self.reply(200, {'authorized': service.session_authorized(self.headers.get('Cookie', ''))})
             if self.command == 'POST' and route in ('/session', '/connect'):
@@ -629,13 +645,20 @@ def handler_for(service, allowed_origins):
                     form=self.connect_form()
                     code = form.get('code', [''])[0]
                     authorization = 'Bearer ' + code
-                service.authenticate(authorization, self.client_address[0])
+                try:
+                    service.authenticate(authorization, self.client_address[0])
+                except ServiceError as exc:
+                    if route=='/connect' and exc.status==401 and 'text/html' in self.headers.get('Accept',''):
+                        return self.login_page(form,401,'کد ورود درست نیست. کد یا فایل را بررسی کنید.')
+                    raise
                 cookie = (SESSION_COOKIE + '=' + service.create_session() + '; Path=/api/ashvin/; '
                           'Max-Age=' + str(SESSION_AGE) + '; Secure; HttpOnly; SameSite=Strict')
                 headers = {'Set-Cookie': cookie, 'Referrer-Policy': 'no-referrer'}
                 if route == '/connect':
                     target=form.get('meeting',[''])[0]
-                    headers['Location'] = 'https://ashvin.atiekiaee.ir/#'+('meeting/'+target if re.fullmatch(r'[A-Za-z0-9_-]{1,100}',target) else 'upload')
+                    section=form.get('section',[''])[0]
+                    section=section if section in ('dashboard','meetings','people','decisions') else 'upload'
+                    headers['Location'] = 'https://ashvin.atiekiaee.ir/#'+('meeting/'+target if re.fullmatch(r'[A-Za-z0-9_-]{1,100}',target) else section)
                     return self.reply(303, headers=headers)
                 return self.reply(200, {'authorized': True}, headers=headers)
             # Browser sessions can process audio, but never change provider credentials.

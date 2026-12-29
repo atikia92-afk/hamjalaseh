@@ -13,7 +13,7 @@ vm.createContext(c);vm.runInContext(fs.readFileSync(__dirname+'/../dist/minutes.
  c.applyMinutesTextCorrection(m,0,'بودجه ۲۰ درصد');
  assert.equal(m.transcript[0].text,'بودجه ۲۰ درصد');assert.equal(m.transcript[0].speaker,'p1');
  assert.equal(m.recordings[0].processing.result.segments[0].originalText,'بودجه 10 درصد');assert.equal(c.minutesNeedsReview(m.recordings[0].processing.result.segments[0]),false);
- assert.equal(m.minutesDraft.title,'گزارش قبلی');assert.ok(c.minutesReviewTools(m).includes('متن گفت‌وگو اصلاح شده'));
+ assert.equal(m.minutesDraft.title,'گزارش قبلی');assert.ok(c.minutesRevisionNotice(m).includes('متن گفت‌وگو اصلاح شده'));
  await c.loadMinutes(m,false,true);assert.equal(calls.length,0,'stale cached source must not overwrite corrected text');
  await assert.rejects(c.rebuildMinutes(m,false),/تأیید ارسال/);assert.equal(calls.length,0);
  mode='failed';await c.rebuildMinutes(m,true);assert.equal(m.minutesDraft.title,'گزارش قبلی','provider failure keeps old report');

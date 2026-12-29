@@ -5,8 +5,9 @@ const learningKinds={style:'سبک نگارش',terminology:'واژه‌گزین�
 let learningProposal=null;
 
 function minutesLearningTools(m){
- if(m.sample)return '';
- return `<div class="form-actions spacer">${m.status!=='closed'&&m.minutesDraft?`<button class="secondary small" data-learning="suggest" data-meeting="${m.id}">یادگیری از اصلاح من</button>`:''}<button class="text-button" data-learning="manage" data-meeting="${m.id}">آموخته‌های اشوین</button></div>`;
+ if(m.sample||!m.minutesDraft)return '';
+ const changed=m.minutesLearningBaseline&&normalizeMinutesText(m.minutes)!==normalizeMinutesText(m.minutesLearningBaseline);
+ return `${m.status!=='closed'&&changed?`<button data-learning="suggest" data-meeting="${m.id}">یادگیری از اصلاح من</button>`:''}<button data-learning="manage" data-meeting="${m.id}">آموخته‌های اشوین</button>`;
 }
 async function loadMinutesLearning(){
  const profile=await speechRequest('/learning');
@@ -21,7 +22,7 @@ function learningRuleFields(rule,i,proposal=false){
 }
 async function showLearningManager(){
  await learningAccess();const profile=await loadMinutesLearning();
- modal('آموخته‌های خصوصی اشوین',`<p>این قواعد فقط در فضای کاری خصوصی شما نگهداری می‌شوند و هنگام تهیه گزارش به سرویس تحلیل متن ارسال می‌شوند. نام‌ها، اعداد، هویت صدا و مصوبات جلسه را در اینجا ننویسید.</p><p class="faint">غیرفعال یا حذف کردن، گزارش‌های قبلی را تغییر نمی‌دهد. برای اعمال ترجیحات تازه روی یک جلسه قدیمی، آن را بازسازی کنید.</p><form id="learningManageForm" data-revision="${profile.revision}">${profile.rules.map((r,i)=>learningRuleFields(r,i)).join('')||'<p>هنوز آموخته تأییدشده‌ای ندارید. متن صورت‌جلسه را اصلاح کنید و «یادگیری از اصلاح من» را بزنید.</p>'}<input type="hidden" name="ids" value="${esc(JSON.stringify(profile.rules.map(r=>r.id)))}">${profile.rules.length?formActions('ذخیره آموخته‌ها'):''}</form>`);
+ modal('آموخته‌های اشوین',`<p>این قواعد نگارش هنگام تهیه گزارش‌های بعدی برای تحلیل متن ارسال می‌شوند. نام افراد یا جزئیات جلسه را اینجا ننویسید.</p><p class="faint">تغییر این قواعد روی گزارش‌های قبلی اثری ندارد.</p><form id="learningManageForm" data-revision="${profile.revision}">${profile.rules.map((r,i)=>learningRuleFields(r,i)).join('')||'<p>هنوز آموخته تأییدشده‌ای ندارید. متن صورت‌جلسه را اصلاح کنید و «یادگیری از اصلاح من» را بزنید.</p>'}<input type="hidden" name="ids" value="${esc(JSON.stringify(profile.rules.map(r=>r.id)))}">${profile.rules.length?formActions('ذخیره آموخته‌ها'):''}</form>`);
 }
 function showLearningCorrection(m){
  if(m.sample||m.status==='closed'||!m.minutesDraft)return;

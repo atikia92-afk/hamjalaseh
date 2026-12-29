@@ -43,6 +43,26 @@ class WorkspaceTests(unittest.TestCase):
    c=http.client.HTTPConnection('127.0.0.1',server.server_port);c.request('POST','/connect','code=test-owner&meeting=meeting-1',{'Content-Type':'application/x-www-form-urlencoded'});r=c.getresponse();r.read();self.assertEqual(r.status,303);self.assertEqual(r.getheader('Location'),'https://ashvin.atiekiaee.ir/#meeting/meeting-1');c.close()
    c=http.client.HTTPConnection('127.0.0.1',server.server_port);c.request('POST','/connect','code=test-owner&meeting=https://evil.invalid',{'Content-Type':'application/x-www-form-urlencoded'});r=c.getresponse();r.read();self.assertEqual(r.getheader('Location'),'https://ashvin.atiekiaee.ir/#upload');c.close()
   finally:server.shutdown();server.server_close()
+ def test_sign_in_returns_only_to_known_sections_and_keeps_errors_private(self):
+  server=ThreadingHTTPServer(('127.0.0.1',0),handler_for(self.service,set()));threading.Thread(target=server.serve_forever,daemon=True).start()
+  def visit(method,path,form=None):
+   c=http.client.HTTPConnection('127.0.0.1',server.server_port)
+   c.request(method,path,form,{'Accept':'text/html','Content-Type':'application/x-www-form-urlencoded'})
+   response=c.getresponse();body=response.read().decode();c.close()
+   return response,body
+  try:
+   page,body=visit('GET','/connect?section=meetings')
+   self.assertIn('name="section" value="meetings"',body)
+   self.assertIn("style-src 'nonce-",page.getheader('Content-Security-Policy'))
+   self.assertNotIn('unsafe-inline',page.getheader('Content-Security-Policy'))
+   for section,expected in [('meetings','meetings'),('dashboard','dashboard'),('https://evil.invalid','upload')]:
+    response,_=visit('POST','/connect','code=test-owner&section='+section)
+    self.assertEqual(response.getheader('Location'),'https://ashvin.atiekiaee.ir/#'+expected)
+   response,body=visit('POST','/connect','code=incorrect-key&meeting=meeting-1')
+   self.assertEqual(response.status,401);self.assertNotIn('incorrect-key',body)
+   self.assertIn('role="alert"',body);self.assertIn('value="meeting-1"',body)
+   self.assertIsNone(response.getheader('Set-Cookie'))
+  finally:server.shutdown();server.server_close()
  def test_private_code_file_sign_in_uses_existing_credential_without_persisting_it(self):
   code='file-login-test-only-'+'x'*32;self.service.access_hash=hashlib.sha256(code.encode()).hexdigest()
   server=ThreadingHTTPServer(('127.0.0.1',0),handler_for(self.service,set()));threading.Thread(target=server.serve_forever,daemon=True).start()

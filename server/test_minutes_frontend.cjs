@@ -2,18 +2,22 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const listeners={},messages=[];let calls=0,saved=0;
 const result={sourceJobId:'job1',title:'آزمون <script>',summary:'خلاصه',topics:[{title:'موضوع',summary:'شرح',segmentIds:[0]}],decisions:[{text:'پیشنهاد',status:'proposed',segmentIds:[0]}],actions:[{text:'آماده‌سازی نمونه',ownerSpeaker:'S1',dueText:null,segmentIds:[0]}],openQuestions:[],warnings:['بازبینی لازم است']};
 const m={id:'m1',status:'draft',minutes:'یادداشت دستی',recordings:[{processing:{id:'job1',status:'done',result:{segments:[{start:12,speaker:'S1',text:'متن'}]}},speakerMap:{S1:'p1'}}],transcript:[],people:['p1']};
-const sandbox={document:{addEventListener:(n,f)=>listeners[n]=f,getElementById:()=>null},console,Map,Array,setTimeout:()=>{},clearTimeout,meeting:()=>m,nameOf:()=> 'عطیه',esc:s=>String(s).replace(/</g,'&lt;').replace(/>/g,'&gt;'),formatSpeechTime:s=>'00:'+s,speechRequest:async()=>{calls++;return result;},save:()=>saved++,toast:s=>messages.push(s),render:()=>{},state:{decisions:[]},uid:()=>String(saved)};
+const sandbox={document:{addEventListener:(n,f)=>listeners[n]=f,getElementById:id=>id==='dialog'?{close(){}}:null},dateText:()=>'',modal:(title,html)=>messages.push(html),formActions:()=>'',FormData:class {constructor(form){this.form=form;}get(){return this.form.value;}},console,Map,Array,setTimeout:()=>{},clearTimeout,meeting:()=>m,nameOf:()=> 'عطیه',esc:s=>String(s).replace(/</g,'&lt;').replace(/>/g,'&gt;'),formatSpeechTime:s=>'00:'+s,speechRequest:async()=>{calls++;return result;},save:()=>saved++,toast:s=>messages.push(s),render:()=>{},state:{decisions:[]},uid:()=>String(saved)};
 vm.createContext(sandbox);vm.runInContext(fs.readFileSync(__dirname+'/../dist/minutes.js','utf8'),sandbox);
 const click=action=>listeners.click({target:{closest:()=>({dataset:{minutes:action,meeting:'m1'}})}});
 (async()=>{
  await sandbox.loadMinutes(m);assert.equal(calls,1);assert.equal(m.minutesDraft.sourceJobId,'job1');await sandbox.loadMinutes(m);assert.equal(calls,1);
  assert.ok(sandbox.minutesReportHtml(m).includes('&lt;script&gt;'));assert.ok(sandbox.minutesPlainText(m).includes('عطیه'));assert.ok(sandbox.minutesPlainText(m).includes('تعیین نشده'));
- await click('apply');const text=m.minutes;assert.ok(text.startsWith('یادداشت دستی'));await click('apply');assert.equal(m.minutes,text,'repeated apply preserves edits');
+ await click('edit');assert.ok(messages.at(-1).includes('یادداشت دستی'));assert.ok(messages.at(-1).includes('خلاصه'));assert.equal(m.minutes,'یادداشت دستی','opening editor cannot change text');
+ const text='یادداشت دستی\nویرایش جدید';
+ const edit=()=>listeners.submit({target:{id:'editMinutesForm',dataset:{meeting:'m1',source:'job1'},value:text},preventDefault(){}});
+ edit();const original=m.minutesLearningBaseline;edit();assert.equal(m.minutes,text);assert.equal(m.minutesLearningBaseline,original,'editing twice preserves the reference for learning');
+ assert.match(sandbox.minutesDocument(m),/ویرایش جدید/);assert.doesNotMatch(sandbox.minutesDocument(m),/آماده‌سازی نمونه/);
  await click('actions');await click('actions');assert.equal(sandbox.state.decisions.length,1);assert.equal(sandbox.state.decisions[0].due,'');assert.equal(sandbox.state.decisions[0].owner,'p1');
- m.status='closed';const count=saved;await click('actions');await click('apply');assert.equal(saved,count,'closed meeting cannot mutate');
+ m.status='closed';const count=saved;await click('actions');edit();assert.equal(saved,count,'closed meeting cannot mutate');
  m.recordings[0].processing.id='job2';sandbox.minutesPanel(m);assert.equal(m.minutesDraft,undefined,'a different file must not reuse an old report');
  m.status='draft';sandbox.speechStatus={minutesConfigured:false};
- assert.ok(sandbox.minutesOpenButton(m).includes('مشاهده و تهیه صورت‌جلسه'));
+ assert.doesNotMatch(sandbox.minutesPanelContent(m),/دریافت پیش‌نویس آماده|مشاهده و تهیه صورت‌جلسه|بارگذاری نسخه آماده/);
  assert.ok(sandbox.minutesPanelContent(m).includes('تولید خودکار هنوز فعال نیست'));
  const previousCalls=calls;await click('generate');assert.equal(calls,previousCalls,'unconfigured generation must not make a POST request');
  sandbox.speechRequest=async path=>{if(path==='/status')return {minutesConfigured:true};const error=new Error('missing');error.code='minutes_missing';throw error;};

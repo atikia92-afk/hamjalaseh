@@ -4,35 +4,35 @@
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#172f32"><meta name="description" content="اشوین؛ فضای فارسی برای جلسه‌ها، صورت‌جلسه‌ها و پیگیری تصمیم‌ها">
   <title>اشوین — همراه مدیر در جلسه‌ها</title>
-  <link rel="stylesheet" href="dist/styles.css?v=0eab74c93a1d">
-  <link rel="stylesheet" href="dist/speech.css?v=0ec40dd228ff">
+  <link rel="stylesheet" href="dist/styles.css?v=15b92b884323">
+  <link rel="stylesheet" href="dist/speech.css?v=49422752b1b5">
 </head>
 <body>
   <aside class="sidebar">
-    <a class="brand" href="#dashboard"><span class="brand-symbol">ا<span>ش</span></span><div>اشوین<small>همراه مدیر در جلسه‌ها</small></div></a>
-    <div class="workspace"><span class="workspace-icon">آ</span><div>فضای کاری من<small>دستیار جلسات فارسی</small></div><span class="workspace-chevron">⌄</span></div>
+    <a class="brand" href="#dashboard" aria-label="اشوین، نمای کلی">
+      <svg class="brand-symbol" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+        <rect width="44" height="44" rx="14" fill="#123f3b"/>
+        <path d="M10 21v4m6-10v14m6-20v26m6-20v14m6-10v4" stroke="#98e7cb" stroke-width="3.5" stroke-linecap="round"/>
+      </svg>
+      <span>اشوین<small>دستیار هوشمند جلسه</small></span>
+    </a>
     <nav aria-label="منوی اصلی">
       <a href="#dashboard" data-nav="dashboard"><span data-icon="dashboard"></span>نمای کلی</a>
-      <a href="#meetings" data-nav="meetings"><span data-icon="meetings"></span>جلسه‌ها<span class="nav-count" id="navCount"></span></a>
+      <a href="#meetings" data-nav="meetings"><span data-icon="meetings"></span>جلسه‌ها</a>
       <a href="#decisions" data-nav="decisions"><span data-icon="check"></span>مصوبات و پیگیری‌ها</a>
-      <a href="#people" data-nav="people"><span data-icon="people"></span>افراد و گوینده‌ها</a>
-      <a href="#upload" data-nav="upload"><span data-icon="mic"></span>بارگذاری جلسه</a>
+      <a href="#people" data-nav="people"><span data-icon="people"></span>افراد</a>
     </nav>
-    <div class="sidebar-bottom"><div class="voice-art" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><strong>با خیال راحت، در جلسه باشید.</strong><p>تصمیم‌ها را ثبت کنید و پیگیری‌ها را به جریان بیندازید.</p><button class="text-button" id="aboutBtn">درباره این نسخه <span data-icon="info"></span></button></div>
-    <div class="profile"><span class="avatar">آ</span><div><span id="workspaceRole">فضای شخصی این مرورگر</span><small>نسخه طراحی و آزمایش</small></div><span class="online-label">فارسی</span></div>
+    <div class="account" id="account"></div>
   </aside>
   <div class="shell">
-    <header class="topbar"><div class="breadcrumb">فضای کاری <span>/</span> <strong id="pageCrumb">نمای کلی</strong></div><div class="topbar-tools"><span class="demo-pill" id="demoPill">نسخه آزمایشی · داده نمونه</span><span id="today" class="today"></span><button class="icon-button" id="helpBtn" aria-label="راهنمای نسخه"><span data-icon="info"></span></button></div></header>
     <main id="main" tabindex="-1"></main>
-    <footer>اشوین <span>·</span> از گفت‌وگو تا اقدام <span class="footer-storage">اطلاعات این نسخه در همین مرورگر نگهداری می‌شود.</span></footer>
   </div>
   <dialog id="dialog"><div id="dialogContent"></div></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="dist/speech.js?v=1b413baf8117"></script>
+  <script src="dist/speech.js?v=2b99ad0a8d9b"></script>
   <script src="dist/meeting-runtime.js?v=41682ca8cfdb"></script>
-  <script src="dist/minutes.js?v=5c4effe8336e"></script>
-  <script src="dist/learning.js?v=0407ae00237c"></script>
-  <script src="dist/minutes-import.js?v=52fd755d31ef"></script>
-  <script src="dist/app.js?v=7acb2e0bf79e"></script>
-  <script src="dist/workspace.js?v=b441506b8901"></script>
+  <script src="dist/minutes.js?v=f98ce3b7e035"></script>
+  <script src="dist/learning.js?v=75d045ad5e52"></script>
+  <script src="dist/app.js?v=ab4180965c9e"></script>
+  <script src="dist/workspace.js?v=35c56351dead"></script>
 </body></html>

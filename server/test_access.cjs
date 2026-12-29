@@ -16,11 +16,15 @@ function app(legacy='',authorized=false){
 }
 (async()=>{
  const guest=app();assert.equal(await guest.run('ensureSpeechAccess()'),false);
- assert.match(guest.nodes.speechReadiness.textContent,/فعال نیست/);
+ assert.match(guest.nodes.speechReadiness.innerHTML,/ورود برای بارگذاری/);
+ assert.match(guest.run('realMeetingUploadPage()'),/id="uploadFields" hidden/);
+ assert.doesNotMatch(guest.run('realMeetingUploadPage()'),/آزما[یي]ش|تست|نمونه/);
  assert.doesNotMatch(guest.run('realMeetingUploadPage()'),/apiKey|accessCode|password|ورود مدیر|تنظیمات/);
  assert.doesNotMatch(guest.run('processingBanner({transcript:[]})'),/#processing|#admin/);
  const owner=app('private-test-only-code');
  assert.equal(await owner.run('ensureSpeechAccess()'),true);
+ assert.match(owner.nodes.speechReadiness.innerHTML,/type="submit"/);
+ assert.doesNotMatch(owner.run('realMeetingUploadPage()'),/id="uploadFields" hidden/);
  assert.equal(owner.storage.size,0,'legacy owner code must be cleared after cookie exchange');
  assert.ok(owner.calls.every(c=>c.options.credentials==='include'));
  assert.equal(owner.calls.filter(c=>c.options.headers.Authorization).length,1,'master code only used for session exchange');
@@ -30,7 +34,7 @@ function app(legacy='',authorized=false){
  const denied=app();denied.context.fetch=async()=>({ok:false,status:401,json:async()=>({error:'unauthorized'})});
  assert.equal(await denied.run('ensureSpeechAccess()'),false);
  const offline=app();offline.context.fetch=async()=>{throw Error('offline')};assert.equal(await offline.run('ensureSpeechAccess()'),false);
- assert.match(offline.nodes.speechReadiness.textContent,/ارتباط/);
+ assert.match(offline.nodes.speechReadiness.innerHTML,/ارتباط/);
  const large=app();large.context.file=Object.assign(new large.context.File(),{name:'full-meeting.mp3',size:512*1024*1024});
  assert.equal(large.run('validateMeetingAudio(file)'),'mp3','large files must not be rejected by the former 25 MiB cap');
  large.context.file.size=0;assert.throws(()=>large.run('validateMeetingAudio(file)'));

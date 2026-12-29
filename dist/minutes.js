@@ -3,15 +3,37 @@ const minutesLoads=new Map();
 const minutesPollers=new Map();
 function normalizeMinutesText(text){return String(text).replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/\u200c/g,' ').replace(/\s+/g,' ').trim();}
 function minutesNeedsReview(s){return !s.reviewed&&((s.reviewReasons||[]).includes('low_confidence')||/[0-9۰-۹٠-٩]|\b(?:درصد|میلیون|میلیارد)\b/.test(s.text)||/(?:^|\s)(ده|بیست|سی|چهل|پنجاه|صد|هزار)(?:\s|$)/.test(s.text));}
-function minutesProgress(m){const pending=minutesLoads.get(m.id);return pending?.busy||pending?.waiting?`<div class="info-strip" role="status">${esc(pending.message)}<br>نسخه قبلی تا آماده‌شدن گزارش تازه حفظ می‌شود.</div>`:pending?.message?`<p role="status">${esc(pending.message)}</p>`:'';}
-function minutesReviewTools(m){const r=minutesRecording(m);if(!r)return '';const pending=minutesLoads.get(m.id);return `<div class="form-actions spacer">${m.status!=='closed'?`<button class="secondary small" data-minutes="text-review" data-meeting="${m.id}">بازبینی متن و اعداد</button><button class="secondary small" data-minutes="rebuild" data-meeting="${m.id}" ${pending?.busy||pending?.waiting?'disabled':''}>بازسازی و بازبینی صورت‌جلسه</button>`:''}${m.minutesPrevious?`<button class="text-button" data-minutes="previous" data-meeting="${m.id}">مشاهده نسخه قبلی</button>`:''}${typeof minutesImportTools==='function'?minutesImportTools(m):''}</div>${typeof minutesLearningTools==='function'?minutesLearningTools(m):''}${m.minutesDraft&&(m.minutesDraft.textRevision||0)!==minutesRevision(r)?'<p class="info-strip">متن گفت‌وگو اصلاح شده است؛ برای اعمال اصلاح‌ها در گزارش، صورت‌جلسه را بازسازی کنید.</p>':''}`;}
-function minutesQualityHtml(m,interactive=true){const q=m.minutesDraft?.quality;if(!q)return '';const r=minutesRecording(m);const count=r?.processing.result.segments.filter(minutesNeedsReview).length||0;return `<div class="info-strip"><strong>موضوعات، تصمیم‌ها و اقدامات بازبینی شدند</strong><p>بازبینی خودکار است؛ تأیید نهایی با حاضران است.</p>${q.changes?.length?`<details><summary>اصلاح‌های بازبینی · ${q.changes.length}</summary>${q.changes.map(x=>`<p>${esc(x)}</p>`).join('')}</details>`:''}${count?`<p>${count} بخش دارای عدد یا واژه کم‌اطمینان برای بررسی با صدا وجود دارد.</p>${interactive&&m.status!=='closed'?`<button class="text-button" data-minutes="text-review" data-meeting="${m.id}">شنیدن و بررسی این بخش‌ها</button>`:''}`:''}</div>`;}
+function minutesProgress(m){
+ const pending=minutesLoads.get(m.id);
+ if(!pending?.message)return '';
+ return `<p class="muted" role="status">${esc(pending.message)}</p>`;
+}
+function minutesReviewTools(m){
+ const r=minutesRecording(m);
+ if(!r)return '';
+ const pending=minutesLoads.get(m.id),open=m.status!=='closed';
+ return `${m.minutesPrevious?`<button data-minutes="previous" data-meeting="${m.id}">مشاهده نسخه قبلی</button>`:''}
+  ${open?`<button data-minutes="text-review" data-meeting="${m.id}">بازبینی متن و اعداد</button>`:''}
+  ${open&&m.minutesDraft&&!pending?.busy&&!pending?.waiting?`<button data-minutes="rebuild" data-meeting="${m.id}">تهیه دوباره صورت‌جلسه</button>`:''}
+  ${typeof minutesLearningTools==='function'?minutesLearningTools(m):''}`;
+}
+function minutesRevisionNotice(m){
+ if(m.status==='closed'||!m.minutesDraft||(m.minutesDraft.textRevision||0)===minutesRevision(minutesRecording(m)))return '';
+ return '<p class="revision-note">متن گفت‌وگو اصلاح شده است. برای به‌روز کردن گزارش، از منوی «بیشتر» گزینه «تهیه دوباره صورت‌جلسه» را بزنید.</p>';
+}
+function minutesQualityHtml(m,interactive=true){
+ const d=m.minutesDraft,changes=interactive?d.quality?.changes||[]:[];
+ const warnings=d.warnings||[];
+ if(!warnings.length&&!changes.length)return '';
+ return `<details class="report-notes"><summary>نکات بازبینی</summary>${warnings.map(x=>`<p>${esc(x)}</p>`).join('')}
+  ${changes.length?`<details><summary>اصلاح‌های خودکار</summary>${changes.map(x=>`<p>${esc(x)}</p>`).join('')}</details>`:''}</details>`;
+}
 async function showMinutesRegenerate(m){
  if(m.status==='closed')return;
- if(typeof ensureSpeechAccess==='function'&&!await ensureSpeechAccess()){toast(speechReadiness());return;}
+ if(typeof ensureSpeechAccess==='function'&&!await ensureSpeechAccess()){toast('برای تهیه صورت‌جلسه دوباره وارد شوید.');return;}
  try{speechStatus=await speechRequest('/status');if(typeof loadMinutesLearning==='function')await loadMinutesLearning();}catch(e){toast(e.message);return;}
  if(!minutesGenerationReady()){toast('تولید خودکار هنوز فعال نیست.');return;}
- modal('بازسازی صورت‌جلسه از متن موجود',`<p>متن فعلی برای استخراج موضوعات، ساخت گزارش و بازبینی تصمیم‌ها به ${textAnalysisProviderLabel()} ارسال می‌شود. فایل صوتی دوباره ارسال نمی‌شود.</p><p class="faint">گزارش و یادداشت‌های قبلی حفظ می‌شوند. پس از آماده‌شدن نسخه تازه، آن را بررسی کنید؛ پیگیری‌های قبلی خودکار تغییر نمی‌کنند.</p><form id="minutesRegenerateForm" data-meeting="${m.id}"><label class="checkbox-label"><input type="checkbox" name="consent" required>با ارسال متن این جلسه برای تهیه و بازبینی صورت‌جلسه موافقم.</label>${formActions('شروع بازسازی')}</form>`);
+ modal('تهیه دوباره صورت‌جلسه',`<p>متن فعلی برای استخراج موضوعات، ساخت گزارش و بازبینی تصمیم‌ها به ${textAnalysisProviderLabel()} ارسال می‌شود. فایل صوتی دوباره ارسال نمی‌شود.</p><p class="faint">نسخه فعلی و یادداشت‌ها حفظ می‌شوند. پیگیری‌های قبلی تغییر نمی‌کنند.</p><form id="minutesRegenerateForm" data-meeting="${m.id}"><label class="checkbox-label"><input type="checkbox" name="consent" required>با ارسال متن این جلسه برای تهیه و بازبینی صورت‌جلسه موافقم.</label>${formActions('تهیه صورت‌جلسه')}</form>`);
 }
 async function rebuildMinutes(m,consent){
  if(m.status==='closed')throw new Error('صورت‌جلسه بسته است.');
@@ -52,31 +74,116 @@ function showMinutesTextReview(m,attention=true,index=null){
 document.addEventListener('change',e=>{const choice=e.target.closest('[data-minutes-text-choice]');if(!choice)return;const m=meeting(choice.dataset.minutesTextChoice);if(m)showMinutesTextReview(m,false,Number(choice.value));});
 document.addEventListener('submit',async e=>{const form=e.target;if(!['minutesRegenerateForm','minutesTextReviewForm'].includes(form.id))return;e.preventDefault();const data=new FormData(form),m=meeting(form.dataset.meeting);if(!m)return;const button=form.querySelector('[type="submit"]');if(button)button.disabled=true;try{if(form.id==='minutesTextReviewForm'){if((minutesRecording(m)?.id||minutesRecording(m)?.processing.id)!==form.dataset.record||minutesRevision(minutesRecording(m))!==Number(form.dataset.revision))throw new Error('متن تغییر کرده است؛ پنجره را دوباره باز کنید.');const changed=applyMinutesTextCorrection(m,Number(data.get('index')),String(data.get('text')||''));document.getElementById('dialog').close();render();toast(changed?'متن اصلاح شد؛ صورت‌جلسه را بازسازی کنید.':'این بخش تأیید شد.');}else{document.getElementById('dialog').close();await rebuildMinutes(m,data.get('consent')==='on');}}catch(error){toast(error.message);}finally{if(button?.isConnected)button.disabled=false;}});
 function textAnalysisProviderLabel(){return speechStatus?.minutesProvider==='cloudflare'?'Cloudflare Workers AI':speechStatus?.minutesProvider==='openai'?'OpenAI':'سرویس تحلیل متنِ تنظیم‌شده روی سرور';}
-function refreshWorkflowBanner(m){const n=document.getElementById('meetingWorkflow');if(n?.dataset.meeting===m.id)n.innerHTML='<div>'+minutesWorkflowContent(m)+'</div>';}
+function refreshWorkflowBanner(m){
+ const n=document.getElementById('meetingWorkflow');
+ if(n?.dataset.meeting===m.id)n.innerHTML=minutesWorkflowStatus(m);
+}
 function minutesSourceId(r){return r?.minutesJob?.id||r?.processing?.id;}
 function minutesRevision(r){return r?.textRevision||0;}
-function minutesWorkflowContent(m){const r=[...m.recordings].reverse().find(r=>r.autoMinutes);if(!r)return '';const status=r.processing?.status;const ready=!!minutesSourceId(r)&&m.minutesDraft?.sourceJobId===minutesSourceId(r)&&(m.minutesDraft?.textRevision||0)===minutesRevision(r);const text=ready?'صورت‌جلسه آماده بازبینی و دریافت است.':status==='done'?(m.minutesWorkflow?.message||'متن آماده است؛ تهیه صورت‌جلسه ادامه دارد.'):status==='failed'?(r.processing.error||'پردازش کامل نشد؛ از بخش ضبط و صدا دوباره تلاش کنید.'):status==='processing'?'در حال تبدیل گفتار فارسی و تفکیک گوینده‌ها…':status==='submitting'?'در حال ارسال فایل جلسه…':'صدا ذخیره شده و منتظر شروع پردازش است.';return `<strong>از جلسه تا صورت‌جلسه</strong><p role="status">${esc(text)}</p><p class="faint">۱. دریافت صدا · ۲. تبدیل گفتار · ۳. معرفی گوینده‌ها با تأیید شما · ۴. دریافت صورت‌جلسه</p>${status==='done'?minutesOpenButton(m):''}`;}
-function minutesWorkflowBanner(m){return m&&!m.sample&&m.recordings.some(r=>r.autoMinutes)?`<div id="meetingWorkflow" data-meeting="${m.id}" class="processing-banner"><div>${minutesWorkflowContent(m)}</div></div>`:'';}
+function minutesWorkflowContent(m){
+ const r=[...m.recordings].reverse().find(r=>r.autoMinutes);if(!r)return '';
+ const status=r.processing?.status;
+ const ready=!!minutesSourceId(r)&&m.minutesDraft?.sourceJobId===minutesSourceId(r)&&(m.minutesDraft.textRevision||0)===minutesRevision(r);
+ if(ready)return 'صورت‌جلسه آماده بازبینی و دریافت است.';
+ if(status==='done')return m.minutesWorkflow?.message||'متن آماده است. در حال تهیه صورت‌جلسه…';
+ if(status==='failed')return r.processing.error||'پردازش کامل نشد. از بخش ضبط و صدا دوباره تلاش کنید.';
+ if(status==='processing')return 'در حال تبدیل گفتار فارسی و تفکیک گوینده‌ها…';
+ if(status==='submitting')return r.processing.error||'در حال ارسال فایل جلسه…';
+ return 'در انتظار ارسال صدا…';
+}
+function minutesWorkflowStatus(m){
+ const r=[...m.recordings].reverse().find(r=>r.autoMinutes);
+ if(!r||m.status==='closed'||(typeof tab!=='undefined'&&(tab==='audio'&&r.processing?.status!=='done'||tab==='minutes'&&minutesRecording(m))))return '';
+ if(minutesSourceId(r)&&m.minutesDraft?.sourceJobId===minutesSourceId(r))return '';
+ return `<div role="status" class="progress-note">${esc(minutesWorkflowContent(m))}</div>`;
+}
+function minutesWorkflowBanner(m){
+ return m&&!m.sample&&m.recordings.some(r=>r.autoMinutes)?`<div id="meetingWorkflow" data-meeting="${m.id}">${minutesWorkflowStatus(m)}</div>`:'';
+}
 function scheduleMinutesPoll(m,delay=4000){if(minutesPollers.has(m.id))return;minutesPollers.set(m.id,setTimeout(()=>{minutesPollers.delete(m.id);loadMinutes(m,false,true);},delay));}
 function followAutomaticMinutes(m,r){if(r.autoMinutes&&r.processing?.status==='done')loadMinutes(m,false,true);}
-function resumeMeetingWorkflows(m){if(!m||m.sample)return;setTimeout(()=>{for(const r of m.recordings){if(!r.autoMinutes&&!r.minutesJob)continue;if(r.autoMinutes&&['submitting','processing'].includes(r.processing?.status)&&!speechPollers.has(r.id))pollSpeech(m,r);if(r.processing?.status==='done'&&m.minutesDraft?.sourceJobId!==minutesSourceId(r)&&!minutesLoads.get(m.id)?.busy)loadMinutes(m,false,true);}},0);}
-function minutesOpenButton(m){return !m.sample&&minutesRecording(m)?`<button class="primary small" data-minutes="open" data-meeting="${m.id}">مشاهده و تهیه صورت‌جلسه</button>`:'';}
+function resumeMeetingWorkflows(m){if(!m||m.sample||m.status==='closed')return;setTimeout(()=>{for(const r of m.recordings){if(!r.autoMinutes&&!r.minutesJob)continue;if(r.autoMinutes&&['submitting','processing'].includes(r.processing?.status)&&!speechPollers.has(r.id))pollSpeech(m,r);if(r.processing?.status==='done'&&m.minutesDraft?.sourceJobId!==minutesSourceId(r)&&!minutesLoads.get(m.id)?.busy)loadMinutes(m,false,true);}},0);}
 function minutesGenerationReady(){return typeof speechStatus!=='undefined'&&speechStatus?.minutesConfigured===true;}
 function minutesRecording(m){return [...m.recordings].reverse().find(r=>r.processing?.status==='done'&&r.processing.result?.segments?.length);}
 function minutesOwner(m,label){const r=minutesRecording(m);const id=m.transcript.find(t=>t.sourceJobId===r?.processing.id&&t.anonymousSpeaker===label)?.speaker||r?.speakerMap?.[label];return id?nameOf(id):label?'گوینده '+label+' (نام تأیید نشده)':'مسئول تعیین نشده';}
-function minutesEvidence(m,item){const r=minutesRecording(m);return `<span class="minutes-evidence">${item.segmentIds.map(i=>{const s=r?.processing.result.segments[i];return s?`<button class="text-button" data-minutes="evidence" data-meeting="${m.id}" data-index="${i}">${formatSpeechTime(s.start)}</button>`:'';}).join(' · ')}</span>`;}
-function minutesReportHtml(m,interactive=true){const d=m.minutesDraft;if(!d)return '';const evidence=item=>interactive?minutesEvidence(m,item):`<small>ارجاع: ${item.segmentIds.map(i=>formatSpeechTime(minutesRecording(m)?.processing.result.segments[i]?.start||0)).join('، ')}</small>`;return `<div class="minutes-report">${minutesQualityHtml(m,interactive)}<p class="faint">${d.generatedBy==='assistant_reviewed'?'این پیش‌نویس با کمک دستیار برای همین فایل تهیه شده است. ':''}پیش‌نویس برای بازبینی و تأیید حاضران</p><h2>${esc(d.title)}</h2><p class="minutes-summary">${esc(d.summary)}</p><h3>محورهای گفت‌وگو</h3>${d.topics.map(x=>`<section><h4>${esc(x.title)}</h4><p>${esc(x.summary)}</p>${evidence(x)}</section>`).join('')}<h3>تصمیم‌ها و پیشنهادها</h3>${d.decisions.map(x=>`<section><span class="badge ${x.status==='agreed'?'closed':'draft'}">${x.status==='agreed'?'توافق ثبت‌شده':'پیشنهاد / اصل طراحی'}</span><p>${esc(x.text)}</p>${x.reviewEvidence?`<details><summary>شاهد و دلیل بازبینی</summary><blockquote>${esc(x.reviewEvidence.quote)}</blockquote><p class="faint">${esc(x.reviewEvidence.reason)}</p></details>`:''}${evidence(x)}</section>`).join('')||'<p>تصمیم صریحی ثبت نشده است.</p>'}<h3>اقدامات قابل پیگیری</h3>${d.actions.map(x=>`<section><p>${esc(x.text)}</p><p class="faint">${esc(minutesOwner(m,x.ownerSpeaker))} · مهلت: ${esc(x.dueText||'تعیین نشده')}</p>${evidence(x)}</section>`).join('')||'<p>تعهد صریحی ثبت نشده است.</p>'}<h3>پرسش‌های باز</h3>${d.openQuestions.map(x=>`<section><p>${esc(x.text)}</p>${x.reviewEvidence?`<details><summary>شاهد و دلیل بازبینی</summary><blockquote>${esc(x.reviewEvidence.quote)}</blockquote><p class="faint">${esc(x.reviewEvidence.reason)}</p></details>`:''}${evidence(x)}</section>`).join('')}<div class="info-strip">${d.warnings.map(esc).join('<br>')}</div></div>`;}
-function minutesPanel(m){if(m.sample||!minutesRecording(m))return '';const r=minutesRecording(m);if(m.minutesDraft&&m.minutesDraft.sourceJobId!==r.processing.id&&m.minutesDraft.sourceJobId!==minutesSourceId(r)&&m.minutesDraft.recordingId!==(r.id||r.processing.id)){delete m.minutesDraft;minutesLoads.delete(m.id);}setTimeout(()=>loadMinutes(m),0);return `<div id="minutesIntelligence" data-meeting="${m.id}" class="minutes-intelligence">${minutesPanelContent(m)}</div>`;}
-function minutesPanelContent(m){
- const buttons=m.status!=='closed'?`<button class="primary small" data-minutes="apply" data-meeting="${m.id}">افزودن به متن صورت‌جلسه</button><button class="secondary small" data-minutes="actions" data-meeting="${m.id}">افزودن اقدامات به پیگیری‌ها</button>`:'';
- if(m.minutesDraft)return `${m.minutesDraft.importedAt?'<p class="info-strip">این نسخه از فایل آماده در همین مرورگر بارگذاری شده است؛ متن و ارجاع‌های منبع تطبیق داده شده‌اند و محتوای آن برای بازبینی شماست.</p>':''}${minutesReviewTools(m)}${minutesProgress(m)}<div class="section-heading"><h2>پیش‌نویس صورت‌جلسه آماده است</h2></div><p class="faint">متن زیر از گفت‌وگوی همین فایل تهیه شده است. پس از بازبینی، آن را به متن جلسه اضافه کنید یا خروجی بگیرید.</p><div class="form-actions">${buttons}<button class="secondary small" data-minutes="export" data-meeting="${m.id}">دریافت صورت‌جلسه مرتب</button></div>${minutesReportHtml(m)}`;
- if(minutesLoads.get(m.id)?.busy||minutesLoads.get(m.id)?.waiting)return `<h3>صورت‌جلسه خودکار</h3><p role="status">${esc(minutesLoads.get(m.id).message)}</p><p class="faint">تهیه گزارش در حال انجام است. معرفی گوینده‌ها مانند قبل در دسترس است و نام‌های تأییدشده روی خروجی نمایش داده می‌شوند.</p>`;
- const ready=minutesGenerationReady(),busy=minutesLoads.get(m.id)?.busy;
- return `${minutesReviewTools(m)}<h3>تهیه صورت‌جلسه از گفت‌وگوها</h3><p role="status">${esc(minutesLoads.get(m.id)?.message||'در حال دریافت پیش‌نویس آماده…')}</p><div class="form-actions"><button class="secondary small" data-minutes="load" data-meeting="${m.id}" ${busy?'disabled':''}>دریافت پیش‌نویس آماده</button>${m.status!=='closed'?`<button class="primary small" data-minutes="generate" data-meeting="${m.id}" ${!ready||busy?'disabled':''}>${ready?'تولید صورت‌جلسه از متن':'تولید خودکار هنوز فعال نیست'}</button>`:''}</div><p class="faint">${ready?`تولید تازه، متن این فایل را برای تحلیل به ${textAnalysisProviderLabel()} می‌فرستد.`:'تبدیل صدا و معرفی گوینده‌ها آماده است. تولید خودکار صورت‌جلسه به فعال‌سازی سرویس تحلیل متن توسط مدیر نیاز دارد؛ پیش‌نویس‌هایی که قبلاً آماده شده‌اند همچنان قابل دریافت‌اند.'}</p>`;
+function minutesEvidence(m,item){
+ const r=minutesRecording(m);
+ const links=(item.segmentIds||[]).map(i=>{
+  const s=r?.processing.result.segments[i];
+  return s?`<button class="text-button" data-minutes="evidence" data-meeting="${m.id}" data-index="${i}">${formatSpeechTime(s.start)}</button>`:'';
+ }).filter(Boolean);
+ const review=item.reviewEvidence;
+ return links.length||review?`<details class="source"><summary>بخش مرتبط گفت‌وگو</summary>${review?`<blockquote>${esc(review.quote)}</blockquote><p class="faint">${esc(review.reason)}</p>`:''}<div class="minutes-evidence">${links.join('')}</div></details>`:'';
 }
-function refreshMinutesPanel(m){const n=document.getElementById('minutesIntelligence');if(n?.dataset.meeting===m.id)n.innerHTML=minutesPanelContent(m);refreshWorkflowBanner(m);}
+function freshActions(m){
+ return (m.minutesDraft?.actions||[]).filter((x,i)=>!state.decisions.some(d=>d.meeting===m.id&&(d.minutesSource===m.minutesDraft.sourceJobId+':'+i||normalizeMinutesText(d.text)===normalizeMinutesText(x.text))));
+}
+function minutesReportHtml(m,interactive=true){
+ const d=m.minutesDraft;if(!d)return '';
+ const group=(title,items,template,extra='')=>{
+  if(!items?.length)return '';
+  const rows=items.map(item=>`<section>${template(item)}${interactive?minutesEvidence(m,item):''}</section>`).join('');
+  return interactive?`<details class="report-group"><summary>${title}<span>${items.length.toLocaleString('fa-IR')}</span></summary>${rows}${extra}</details>`:`<h3>${title}</h3>${rows}`;
+ };
+ const edit=interactive&&m.status!=='closed'&&!hasEditedReport(m)?`<button class="text-button" data-minutes="edit" data-meeting="${m.id}">ویرایش</button>`:'';
+ const add=interactive&&m.status!=='closed'&&freshActions(m).length?`<button class="secondary small spacer" data-minutes="actions" data-meeting="${m.id}">افزودن به پیگیری‌ها</button>`:'';
+ const approved=d.decisions.filter(x=>x.status==='agreed'),proposed=d.decisions.filter(x=>x.status!=='agreed');
+ const text=x=>`<p>${esc(x.text)}</p>`;
+ return `<div class="minutes-report">
+  <div class="report-heading"><h2>${esc(d.title)}</h2>${edit}</div>
+  <p class="minutes-summary">${esc(d.summary)}</p>
+  ${group('تصمیم‌ها',approved,text)}
+  ${group('اقدام‌ها',d.actions,x=>`<p>${esc(x.text)}</p><p class="faint">${esc(minutesOwner(m,x.ownerSpeaker))}${x.dueText?' · '+esc(x.dueText):''}</p>`,add)}
+  ${group('پیشنهادها',proposed,text)}
+  ${group('محورهای گفت‌وگو',d.topics,x=>`<h4>${esc(x.title)}</h4><p>${esc(x.summary)}</p>`)}
+  ${group('پرسش‌های باز',d.openQuestions,text)}
+  ${minutesQualityHtml(m,interactive)}
+ </div>`;
+}
+function minutesPanel(m){
+ if(m.sample||!minutesRecording(m))return '';
+ const r=minutesRecording(m);
+ if(m.minutesDraft&&m.minutesDraft.sourceJobId!==r.processing.id&&m.minutesDraft.sourceJobId!==minutesSourceId(r)&&m.minutesDraft.recordingId!==(r.id||r.processing.id)){
+  m.minutesPrevious=m.minutesDraft;delete m.minutesDraft;minutesLoads.delete(m.id);
+ }
+ if(m.status!=='closed')setTimeout(()=>loadMinutes(m),0);
+ return `<div id="minutesIntelligence" data-meeting="${m.id}" class="minutes-intelligence">${minutesPanelContent(m)}</div>`;
+}
+function hasEditedReport(m){
+ return !!m.minutes.trim()&&(!m.minutesDraft||!!m.minutesLearningBaseline);
+}
+function minutesPanelContent(m){
+ const progress=minutesProgress(m);
+ if(m.minutesDraft){
+  const report=minutesReportHtml(m);
+  const revised=hasEditedReport(m);
+  const manual=m.minutes.trim()?`<div class="minutes-body">${esc(m.minutes)}</div>`:'';
+  const edit=revised&&m.status!=='closed'?`<button class="text-button" data-minutes="edit" data-meeting="${m.id}">ویرایش صورت‌جلسه</button>`:'';
+  return progress+minutesRevisionNotice(m)+(revised?
+   `${edit}${manual}<details class="report-notes"><summary>گزارش خودکار اشوین</summary>${report}</details>`:
+   `${report}${manual?`<details class="report-notes"><summary>یادداشت جلسه</summary>${manual}</details>`:''}`);
+ }
+ const pending=minutesLoads.get(m.id);
+ if(pending?.busy||pending?.waiting)return progress;
+ const ready=minutesGenerationReady();
+ const manual=typeof manualMinutes==='function'?manualMinutes(m):'';
+ if(m.status==='closed')return manual;
+ const action=ready?`<button class="primary small" data-minutes="generate" data-meeting="${m.id}">تولید صورت‌جلسه از متن</button>`:
+  typeof workspaceLogin==='function'&&typeof speechAccessState!=='undefined'&&speechAccessState==='missing'?`<a class="secondary small" href="${esc(workspaceLogin(m.id))}">ورود برای تهیه صورت‌جلسه</a>`:
+  '<p class="muted">تولید خودکار هنوز فعال نیست.</p>';
+ return `<div class="generate">${progress}${action}</div>${manual}`;
+}
+function refreshMinutesPanel(m){
+ if(typeof route==='function'&&route()[1]!==m.id)return;
+ const n=document.getElementById('minutesIntelligence');
+ if(n?.dataset.meeting===m.id)n.innerHTML=minutesPanelContent(m);
+ const download=document.getElementById('reportDownload'),menu=document.getElementById('meetingOptions');
+ if(download)download.innerHTML=reportDownload(m);
+ if(menu){menu.innerHTML=meetingMenu(m);if(typeof workspaceRefresh==='function')workspaceRefresh();}
+ refreshWorkflowBanner(m);
+}
 async function loadMinutes(m,generate=false,force=false){
- const r=minutesRecording(m);if(!r)return;
+ const r=minutesRecording(m);if(!r||m.status==='closed')return;
  const jobId=minutesSourceId(r),revision=minutesRevision(r);if(revision!==(r.minutesJob?.revision||0))return;if((m.minutesDraft?.sourceJobId===jobId&&(m.minutesDraft.textRevision||0)===revision)||minutesLoads.get(m.id)?.busy||(!force&&minutesLoads.has(m.id)))return;
  minutesLoads.set(m.id,{busy:true,sourceJobId:jobId,message:generate?'در حال دسته‌بندی و تحلیل متن…':'در حال دریافت پیش‌نویس…'});refreshMinutesPanel(m);
  try{
@@ -93,24 +200,61 @@ async function loadMinutes(m,generate=false,force=false){
    if(minutesPollers.has(m.id)){clearTimeout(minutesPollers.get(m.id));minutesPollers.delete(m.id);}
   }
   save();
- }catch(e){const message=e.code==='minutes_missing'?'هنوز پیش‌نویسی برای این فایل آماده نشده است.':e.message;minutesLoads.set(m.id,{message});m.minutesWorkflow={status:e.code==='minutes_not_configured'?'blocked':'failed',message};save();try{speechStatus=await speechRequest('/status');}catch{}if(r.autoMinutes&&(!e.code||['minutes_not_configured','minutes_busy'].includes(e.code)))scheduleMinutesPoll(m,30000);}
+ }catch(e){const message=e.code==='minutes_missing'?'هنوز پیش‌نویسی برای این جلسه آماده نشده است.':e.message;minutesLoads.set(m.id,{message});m.minutesWorkflow={status:e.code==='minutes_not_configured'?'blocked':'failed',message};save();try{speechStatus=await speechRequest('/status');}catch{}if(r.autoMinutes&&(!e.code||['minutes_not_configured','minutes_busy'].includes(e.code)))scheduleMinutesPoll(m,30000);}
  refreshMinutesPanel(m);
 }
-function minutesPlainText(m){const d=m.minutesDraft;return [d.title,'پیش‌نویس برای بازبینی',d.summary,'محورهای گفت‌وگو',...d.topics.map(x=>x.title+'\n'+x.summary),'تصمیم‌ها و پیشنهادها',...d.decisions.map(x=>(x.status==='agreed'?'توافق: ':'پیشنهاد: ')+x.text),'اقدامات',...d.actions.map(x=>x.text+'\n'+minutesOwner(m,x.ownerSpeaker)+' | مهلت: '+(x.dueText||'تعیین نشده')),'پرسش‌های باز',...d.openQuestions.map(x=>x.text),'ملاحظات',...d.warnings].join('\n\n');}
-function exportMinutesHtml(m){const html=`<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>${esc(m.minutesDraft.title)}</title><style>body{font:16px/2 Tahoma,sans-serif;max-width:900px;margin:40px auto;padding:24px;color:#18352e}h2,h3{color:#225749}section{border-bottom:1px solid #ddd;padding:12px 0}small,.faint{color:#626c68}.minutes-summary{white-space:pre-line}.info-strip{background:#f2f5f3;padding:16px;margin-top:20px}button{display:none}@media print{body{margin:0;font-size:12pt}section{break-inside:avoid}}</style><body><p>اشوین · وضعیت: ${m.status==='closed'?'تأییدشده در این مرورگر':'پیش‌نویس'}</p><p>حاضران معرفی‌شده: ${esc(m.people.map(nameOf).join('، ')||'هنوز معرفی نشده‌اند')}</p>${minutesReportHtml(m,false)}<p>زمان‌های ارجاع نسبت به شروع فایل صوتی هستند. تاریخ واقعی برگزاری باید توسط حاضران تأیید شود.</p></body></html>`;const url=URL.createObjectURL(new Blob(['\ufeff'+html],{type:'text/html;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='اشوین-صورت‌جلسه.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}
+function minutesPlainText(m){
+ const d=m.minutesDraft;
+ const group=(label,items,template)=>items.length?[label,...items.map(template)]:[];
+ return [d.title,d.summary,...group('محورهای گفت‌وگو',d.topics,x=>x.title+'\n'+x.summary),
+  ...group('تصمیم‌ها و پیشنهادها',d.decisions,x=>(x.status==='agreed'?'توافق: ':'پیشنهاد: ')+x.text),
+  ...group('اقدامات',d.actions,x=>x.text+'\n'+minutesOwner(m,x.ownerSpeaker)+' | مهلت: '+(x.dueText||'تعیین نشده')),
+  ...group('پرسش‌های باز',d.openQuestions,x=>x.text)].join('\n\n');
+}
+function editMinutesDraft(m){
+ const original=minutesPlainText(m);
+ const text=hasEditedReport(m)?m.minutes:[m.minutes,original].filter(Boolean).join('\n\n');
+ modal('ویرایش صورت‌جلسه',`<form id="editMinutesForm" data-meeting="${m.id}" data-source="${esc(m.minutesDraft.sourceJobId)}">
+  <label class="field">متن صورت‌جلسه<textarea class="minutes-editor" name="text" rows="14" maxlength="180000" required>${esc(text)}</textarea></label>
+  <p class="faint">پس از ذخیره، نسخه ویرایش‌شده برای دانلود و تأیید استفاده می‌شود. گزارش خودکار هم در دسترس می‌ماند.</p>
+  ${formActions('ذخیره تغییرات')}</form>`);
+}
+document.addEventListener('submit',e=>{
+ const form=e.target;if(form.id!=='editMinutesForm')return;
+ e.preventDefault();
+ const m=meeting(form.dataset.meeting);
+ if(!m||m.status==='closed'||!m.minutesDraft||m.minutesDraft.sourceJobId!==form.dataset.source){toast('نسخه جلسه تغییر کرده است. صفحه را دوباره باز کنید.');return;}
+ const text=String(new FormData(form).get('text')||'').trim();
+ if(!text){toast('متن نباید خالی باشد.');return;}
+ const old={minutes:m.minutes,status:m.status,minutesLearningBaseline:m.minutesLearningBaseline};
+ if(!m.minutesLearningBaseline)m.minutesLearningBaseline=[m.minutes,minutesPlainText(m)].filter(Boolean).join('\n\n');
+ m.minutes=text;m.status='draft';
+ if(save()===false){Object.assign(m,old);return;}
+ document.getElementById('dialog').close();render();toast('تغییرات ذخیره شد.');
+});
+function minutesDocument(m){
+ const people=m.people.map(nameOf).join('، ');
+ const content=hasEditedReport(m)?`<div class="written">${esc(m.minutes)}</div>`:minutesReportHtml(m,false);
+ return `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(m.title)}</title>
+ <style>body{font:16px/2 Tahoma,sans-serif;max-width:860px;margin:32px auto;padding:24px;color:#203936}header{border-bottom:2px solid #286e61;padding-bottom:18px}h1{font-size:24px}h2,h3,b{color:#16685c}h3{border-bottom:1px solid #dfeae6}h4,p{margin:.5em 0}section{padding:8px 0}small,.faint{color:#536960}.minutes-summary,.written{white-space:pre-line;overflow-wrap:anywhere;margin:24px 0}details{font-size:14px;margin:24px 0}@media print{body{margin:0;padding:0;font-size:12pt}h3,h4{break-after:avoid}section{break-inside:avoid}}</style></head>
+ <body><header><b>اشوین</b> · ${m.status==='closed'?'صورت‌جلسه تأییدشده':'پیش‌نویس صورت‌جلسه'}<h1>${esc(m.title)}</h1>
+ <small>${dateText(m.date,{year:'numeric'})}${people?' · حاضران ثبت‌شده &nbsp; '+esc(people):''}</small></header>${content}</body></html>`;
+}
+function exportMinutesHtml(m){
+ const url=URL.createObjectURL(new Blob(['\ufeff'+minutesDocument(m)],{type:'text/html;charset=utf-8'}));
+ const a=document.createElement('a');a.href=url;a.download='صورت‌جلسه-'+m.title.replace(/[\\/:*?"<>|]/g,'-')+'.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
+}
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-minutes]');if(!b)return;const m=meeting(b.dataset.meeting);if(!m)return;const action=b.dataset.minutes;
- if(action==='open'){tab='minutes';render();window.scrollTo(0,0);return;}
- if(action==='export'&&m.minutesDraft){exportMinutesHtml(m);return;}
+ if(action==='export'&&(m.minutesDraft||m.minutes.trim())){exportMinutesHtml(m);return;}
  if(action==='previous'&&m.minutesPrevious){modal('نسخه قبلی صورت‌جلسه',`<p class="faint">نسخه قبلی برای مقایسه نگه داشته شده است.</p><pre style="white-space:pre-wrap;font:inherit">${esc(minutesPlainText({...m,minutesDraft:m.minutesPrevious}))}</pre>`);return;}
- if(action==='evidence'){const r=minutesRecording(m),s=r.processing.result.segments[Number(b.dataset.index)];if(!s)return;modal('ارجاع به گفت‌وگو',`<p>${esc(minutesOwner(m,s.speaker))} · ${formatSpeechTime(s.start)}</p><p>${esc(s.text)}</p>${m.status!=='closed'?`<button class="secondary small" data-minutes="text-edit" data-meeting="${m.id}" data-index="${b.dataset.index}">اصلاح متن این بخش</button>`:''}<audio id="speakerReviewAudio" controls class="speaker-review-audio"></audio>`);try{const blob=await dbGet(r.id);const a=document.getElementById('speakerReviewAudio');if(blob&&a){a.src=blobUrl(blob);a.addEventListener('loadedmetadata',()=>{a.currentTime=s.start;},{once:true});}}catch{}return;}
- if(action==='load'){await loadMinutes(m,false,true);return;}
+ if(action==='evidence'){const r=minutesRecording(m),s=r.processing.result.segments[Number(b.dataset.index)];if(!s)return;modal('ارجاع به گفت‌وگو',`<p>${esc(minutesOwner(m,s.speaker))} · ${formatSpeechTime(s.start)}</p><p>${esc(s.text)}</p>${m.status!=='closed'?`<button class="secondary small" data-minutes="text-edit" data-meeting="${m.id}" data-index="${b.dataset.index}">اصلاح متن این بخش</button>`:''}<audio id="speakerReviewAudio" hidden controls class="speaker-review-audio"></audio>`);try{const blob=await dbGet(r.id);const a=document.getElementById('speakerReviewAudio');if(blob&&a){a.hidden=false;a.src=blobUrl(blob);a.addEventListener('loadedmetadata',()=>{a.currentTime=s.start;},{once:true});}}catch{}return;}
  if(m.status==='closed'){toast('ابتدا صورت‌جلسه را بازگشایی کنید.');return;}
+ if(action==='edit'&&m.minutesDraft){editMinutesDraft(m);return;}
  if(action==='generate'){if(!minutesGenerationReady()){toast('تولید خودکار صورت‌جلسه هنوز توسط مدیر فعال نشده است.');return;}await showMinutesRegenerate(m);return;}
  if(action==='rebuild'){await showMinutesRegenerate(m);return;}
  if(action==='text-review'){showMinutesTextReview(m);return;}
  if(action==='text-all'){showMinutesTextReview(m,false);return;}
  if(action==='text-edit'){showMinutesTextReview(m,false,Number(b.dataset.index));return;}
- if(['apply','actions'].includes(action)&&m.minutesDraft&&(m.minutesDraft.textRevision||0)!==minutesRevision(minutesRecording(m))){toast('ابتدا صورت‌جلسه را با متن اصلاح‌شده بازسازی کنید.');return;}
- if(action==='apply'&&m.minutesDraft){if(m.minutesAppliedJob===m.minutesDraft.sourceJobId){toast('این پیش‌نویس قبلاً به متن اضافه شده است.');return;}const editor=document.getElementById('minutesEditor');if(editor)m.minutes=editor.value;m.minutes=[m.minutes,minutesPlainText(m)].filter(Boolean).join('\n\n');m.minutesAppliedJob=m.minutesDraft.sourceJobId;m.minutesLearningBaseline=m.minutes;m.status='draft';save();render();toast('پیش‌نویس اضافه شد؛ متن را بازبینی کنید.');}
- if(action==='actions'&&m.minutesDraft){let count=0;m.minutesDraft.actions.forEach((x,i)=>{const source=m.minutesDraft.sourceJobId+':'+i;if(state.decisions.some(d=>d.minutesSource===source||(d.meeting===m.id&&normalizeMinutesText(d.text)===normalizeMinutesText(x.text))))return;const r=minutesRecording(m);state.decisions.push({id:uid(),meeting:m.id,text:x.text,owner:r.speakerMap?.[x.ownerSpeaker]||null,due:'',done:false,minutesSource:source});count++;});save();toast(count?'اقدامات اضافه شدند؛ مسئول و مهلت‌های نامشخص را تعیین کنید.':'اقدامات قبلاً اضافه شده‌اند.');}
+ if(action==='actions'&&m.minutesDraft&&(m.minutesDraft.textRevision||0)!==minutesRevision(minutesRecording(m))){toast('ابتدا صورت‌جلسه را با متن اصلاح‌شده بازسازی کنید.');return;}
+ if(action==='actions'&&m.minutesDraft){let count=0;m.minutesDraft.actions.forEach((x,i)=>{const source=m.minutesDraft.sourceJobId+':'+i;if(!freshActions(m).includes(x))return;const r=minutesRecording(m);state.decisions.push({id:uid(),meeting:m.id,text:x.text,owner:r.speakerMap?.[x.ownerSpeaker]||null,due:'',done:false,minutesSource:source});count++;});save();render();toast(count?'اقدامات اضافه شدند؛ مسئول و مهلت‌های نامشخص را تعیین کنید.':'اقدامات قبلاً اضافه شده‌اند.');}
 });

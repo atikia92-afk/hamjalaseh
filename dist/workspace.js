@@ -32,26 +32,49 @@ function workspaceApply(data){
  if((typeof activeRecorder!=='undefined'&&activeRecorder)||(typeof pendingRecording!=='undefined'&&pendingRecording)||(typeof minutesLoads!=='undefined'&&[...minutesLoads.values()].some(x=>x.busy||x.waiting)))throw Error('پس از پایان ضبط یا پردازش جاری، همگام‌سازی را دوباره انجام دهید.');
  data=JSON.parse(JSON.stringify(data));
  const old={meetings:state.meetings,people:state.people,decisions:state.decisions};
- const localPeople=new Map(state.people.map(p=>[p.id,p]));
+ // Drop previously synced people removed along with a meeting. Keep local
+ // contacts, stored audio samples and people linked to an unsynced meeting.
+ const before=new Set((workspaceBase?.data.people||[]).map(p=>p.id));
+ const localPeople=new Map(state.people.filter(p=>p.sample||!before.has(p.id)||old.meetings.some(m=>m.sample&&m.people?.includes(p.id))).map(p=>[p.id,p]));
  state.meetings=[...state.meetings.filter(m=>m.sample),...data.meetings];
  state.decisions=[...state.decisions.filter(d=>state.meetings.some(m=>m.sample&&m.id===d.meeting)),...data.decisions];
  for(const p of data.people)localPeople.set(p.id,{...localPeople.get(p.id),...p,sample:localPeople.get(p.id)?.sample||false});
  state.people=[...localPeople.values()];workspaceMuted=true;
  try{if(save()===false)throw Error('دریافت اطلاعات ذخیره نشد؛ نسخه محلی حفظ شد.');}catch(e){Object.assign(state,old);throw e;}finally{workspaceMuted=false;}
 }
+function workspaceLogin(id=''){
+ const [page]=route();
+ const dest=id?'?meeting='+encodeURIComponent(id):['dashboard','meetings','decisions','people'].includes(page)?'?section='+page:'';
+ return 'https://atiekiaee.ir/api/ashvin/connect'+dest;
+}
+function workspaceAccount(page,m){
+ if(page==='meeting'&&!m||page==='upload'||page==='processing'||page==='admin')return '';
+ if(workspacePhase==='missing')return `<a class="text-button" href="${esc(workspaceLogin(m?.id))}">ورود</a>`;
+ if(workspacePhase==='offline')return '<button class="text-button" data-workspace="retry" title="تغییرات در مرورگر ذخیره شده‌اند">اتصال دوباره</button>';
+ if(workspacePhase==='conflict')return '<button class="text-button" data-workspace="conflict">بررسی دو نسخه</button>';
+ return '';
+}
+function workspaceLink(m){
+ return m&&!m.sample&&workspacePhase==='ready'?`<button data-workspace="link" data-meeting="${esc(m.id)}">کپی لینک جلسه</button>`:'';
+}
 function workspaceRefresh(){
- const [page,id]=route(),m=meeting(id),box=document.getElementById('workspaceStatus');
- if(box)box.outerHTML=workspaceBanner(m,page);
- const role=document.getElementById('workspaceRole');if(role&&workspacePhase==='ready')role.textContent='فضای خصوصی همگام‌شده';
- const footer=document.querySelector('.footer-storage');if(footer&&workspacePhase==='ready')footer.textContent='جلسات در فضای خصوصی ذخیره می‌شوند؛ فایل‌های صوتی در مرورگر ضبط‌کننده می‌مانند.';
+ const [page,id]=route(),m=meeting(id);
+ const account=document.getElementById('account'),link=document.getElementById('meetingLink');
+ if(account)account.innerHTML=workspaceAccount(page,m);
+ if(link)link.innerHTML=workspaceLink(m);
+ for(const action of document.querySelectorAll?.('.menu-list [data-learning],.menu-list [data-minutes="rebuild"]')||[])action.hidden=speechAccessState!=='ready';
+ const missing=document.getElementById('missingMeeting');
+ if(missing&&!m)missing.outerHTML=workspaceMissing();
+ if(typeof updateSpeechReadiness==='function')updateSpeechReadiness();
 }
-function workspaceBanner(m,page=route()[0]){
- if(m?.sample||(!m&&page!=='meetings'&&page!=='meeting'))return '';
- const labels={checking:'در حال اتصال به فضای خصوصی…',ready:'جلسات در فضای خصوصی ذخیره شدند.',syncing:'در حال ذخیره تغییرات روی سرور…',missing:'برای دسترسی به جلسات در مرورگرهای دیگر، وارد فضای خصوصی شوید.',offline:'اتصال به فضای خصوصی برقرار نشد؛ تغییرات این مرورگر محفوظ است.',conflict:'ویرایش هم‌زمان در دو مرورگر وجود دارد؛ هر دو نسخه حفظ شده‌اند.'};
- const id=m?.id||route()[1]||'',login='https://atiekiaee.ir/api/ashvin/connect'+(id?'?meeting='+encodeURIComponent(id):'');
- return `<div id="workspaceStatus" class="info-strip" role="status"><span>${esc(workspaceMessage||labels[workspacePhase])}</span><div class="form-actions">${workspacePhase==='missing'?`<a class="secondary small" href="${esc(login)}">ورود به فضای خصوصی</a>`:workspacePhase==='conflict'?'<button class="secondary small" data-workspace="conflict">بررسی دو نسخه</button>':workspacePhase==='offline'?'<button class="secondary small" data-workspace="retry">تلاش دوباره</button>':''}${m&&!m.sample?`<button class="secondary small" data-workspace="link" data-meeting="${esc(m.id)}" ${workspacePhase!=='ready'?'disabled':''}>کپی لینک ثابت جلسه</button>`:''}</div></div>`;
+function workspaceMissing(){
+ let body='در حال دریافت جلسه…';
+ if(workspacePhase==='missing')body=`<h2>این جلسه خصوصی است</h2><a class="primary" href="${esc(workspaceLogin(route()[1]))}">ورود و مشاهده جلسه</a>`;
+ if(workspacePhase==='offline')body='دریافت جلسه انجام نشد. <button class="text-button" data-workspace="retry">تلاش دوباره</button>';
+ if(workspacePhase==='conflict')body='<button class="secondary" data-workspace="conflict">بررسی دو نسخه</button>';
+ if(workspacePhase==='ready')body='جلسه پیدا نشد. <a class="text-button" href="#meetings">بازگشت به جلسه‌ها</a>';
+ return `<div class="empty" id="missingMeeting">${body}</div>`;
 }
-function workspaceMissing(){return `<div class="empty"><h2>باز کردن جلسه از فضای خصوصی</h2><p>اطلاعات این جلسه را از سرور دریافت می‌کنیم. اگر برای اولین بار از این مرورگر استفاده می‌کنید، ورود به فضای خصوصی لازم است.</p></div>`;}
 function queueWorkspaceSync(){
  if(workspaceMuted||!workspaceBase||['missing','conflict','checking'].includes(workspacePhase))return;
  clearTimeout(workspaceTimer);workspacePhase='syncing';workspaceRefresh();workspaceTimer=setTimeout(()=>syncWorkspace(),900);
@@ -63,7 +86,8 @@ async function syncWorkspace(initial=false){
   let remote=await speechRequest('/workspace');
   const local=workspaceProject(),merge=workspaceMerge(workspaceBase?.data||workspaceEmpty(),local,remote.data);
   if(merge.conflicts.length){workspaceConflict={remote,local,conflicts:merge.conflicts};workspacePhase='conflict';return;}
-  if(workspaceCanonical(merge.data)!==workspaceCanonical(local))workspaceApply(merge.data);
+  const changed=workspaceCanonical(merge.data)!==workspaceCanonical(local);
+  if(changed)workspaceApply(merge.data);
   workspaceRemember(remote);
   const outgoing=workspaceProject();
   if(workspaceCanonical(outgoing)!==workspaceCanonical(remote.data)){
@@ -72,10 +96,13 @@ async function syncWorkspace(initial=false){
    workspaceRemember(remote);
   }
   workspacePhase='ready';
-  if(initial||!meeting(route()[1])&&route()[0]==='meeting')render();
+  if(changed||route()[0]==='meeting'&&!meeting(route()[1]))render();
   if(workspaceCanonical(workspaceProject())!==workspaceCanonical(workspaceBase.data))queueWorkspaceSync();
- }catch(e){workspacePhase='offline';workspaceMessage=e.code==='workspace_conflict'?'تغییر تازه‌ای در مرورگر دیگر ثبت شد؛ «تلاش دوباره» را بزنید تا دو نسخه بررسی شوند.':e.message;}
- finally{workspaceBusy=false;workspaceRefresh();}
+ }catch(e){workspacePhase=speechAccessState==='missing'?'missing':'offline';workspaceMessage=e.code==='workspace_conflict'?'تغییر تازه‌ای در مرورگر دیگر ثبت شد؛ «تلاش دوباره» را بزنید تا دو نسخه بررسی شوند.':e.message;}
+ finally{
+  workspaceBusy=false;workspaceRefresh();
+  if(workspaceMessage&&workspacePhase!=='missing')toast(workspaceMessage);
+ }
 }
 async function workspaceResolve(useLocal){
  if(!workspaceConflict)throw Error('تعارض فعالی وجود ندارد.');
@@ -91,10 +118,10 @@ document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-workspace]');if(!b)return;
  try{
   if(b.dataset.workspace==='link'){
-   await syncWorkspace();if(workspacePhase!=='ready')throw Error('ابتدا منتظر ثبت اطلاعات روی سرور بمانید.');
+   if(workspacePhase!=='ready'||!meeting(b.dataset.meeting))throw Error('پس از ذخیره جلسه دوباره تلاش کنید.');
    const link='https://ashvin.atiekiaee.ir/#meeting/'+encodeURIComponent(b.dataset.meeting);
-   try{await navigator.clipboard.writeText(link);toast('لینک ثابت کپی شد؛ برای بازکردن در مرورگر تازه، ورود به فضای خصوصی لازم است.');}
-   catch{modal('لینک ثابت جلسه',`<p>این لینک با ورود به فضای خصوصی شما در مرورگرهای دیگر باز می‌شود.</p><input class="field" dir="ltr" readonly value="${esc(link)}">`);}
+   try{await navigator.clipboard.writeText(link);toast('لینک کپی شد. برای مشاهده جلسه باید وارد شوید.');}
+   catch{modal('لینک جلسه',`<label class="field">برای مشاهده جلسه باید وارد شوید.<input dir="ltr" readonly value="${esc(link)}"></label>`);}
   }else if(b.dataset.workspace==='retry'){speechAccessState='unknown';await syncWorkspace(true);}
   else if(b.dataset.workspace==='conflict')modal('بررسی ویرایش هم‌زمان',`<p>تغییرات یکسانی در دو مرورگر ویرایش شده است. پیش از انتخاب، نسخه این مرورگر به‌صورت رونوشت محلی نگهداری می‌شود؛ نسخه‌های قبلی سرور نیز حفظ می‌شوند.</p><div class="form-actions"><button class="secondary" data-workspace="remote">دریافت نسخه سرور</button><button class="secondary" data-workspace="local">ثبت نسخه این مرورگر</button></div>`);
   else if(['remote','local'].includes(b.dataset.workspace)){await workspaceResolve(b.dataset.workspace==='local');document.getElementById('dialog').close();}
