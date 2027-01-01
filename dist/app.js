@@ -199,7 +199,7 @@ function detailPage(m){
    <span id="reportDownload">${reportDownload(m)}</span>
    <div id="meetingOptions">${meetingMenu(m)}</div>
   </div>
- </div>${minutesWorkflowBanner(m)}
+ </div><div id="audioRecovery" hidden></div>${minutesWorkflowBanner(m)}
  <div class="detail-layout">
   <section class="panel meeting-sheet">
    <div class="detail-tabs" role="group" aria-label="بخش‌های جلسه">${tabs.map(([id,label])=>`<button data-tab="${id}" aria-pressed="${tab===id}" class="${tab===id?'active':''}">${label}</button>`).join('')}</div>
@@ -266,6 +266,7 @@ function render(){
  hydrateIcons();
  if(page==='meeting'&&typeof resumeMeetingWorkflows==='function')resumeMeetingWorkflows(meeting(id));
  if(page==='meeting'&&tab==='audio'&&meeting(id))loadAudio(meeting(id));
+ if(page==='meeting'&&meeting(id))showAudioRecovery(meeting(id));
 }
 document.addEventListener('click',e=>{
  for(const item of document.querySelectorAll('.more[open]')){
@@ -319,6 +320,7 @@ document.addEventListener('click',async e=>{const el=e.target.closest('[data-act
  case 'add-transcript':if(m?.status!=='closed')modal('ثبت بخشی از گفت‌وگو',`<form id="transcriptForm" data-id="${m.id}"><div class="form-grid"><label class="field">گوینده<select name="speaker"><option value="">نامشخص</option>${state.people.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label><label class="field">زمان در فایل (دقیقه:ثانیه)<input name="time" dir="ltr" placeholder="00:00" pattern="[0-9]{1,3}:[0-5][0-9]" required></label></div><label class="field">متن گفت‌وگو<textarea name="text" maxlength="10000" required></textarea></label>${formActions('ثبت گفت‌وگو')}</form>`);break;
  case 'start-record':if(!activeRecorder&&!pendingRecording&&m?.status!=='closed')modal('ضبط از میکروفون',`<form id="recordConsentForm" data-id="${m.id}"><label class="checkbox-label"><input type="checkbox" required>حاضران با ضبط جلسه موافق‌اند.</label>${audioConsent(m.id)}${formActions('شروع ضبط')}</form>`);break;
  case 'stop-record':stopRecording();break;
+ case 'restore-record':if(m)await restoreRecording(m,el.dataset.record,el);break;
  case 'export-meeting':exportMeeting(m);break;
  }
 });
@@ -345,7 +347,158 @@ function revokeAudio(){audioUrls.forEach(url=>URL.revokeObjectURL(url));audioUrl
 function blobUrl(blob){const url=URL.createObjectURL(blob);audioUrls.push(url);return url;}
 async function loadAudio(m){revokeAudio();const area=$('#audioList');if(!area)return;if(!m.recordings?.length){area.innerHTML='<p class="muted">هنوز صدایی برای این جلسه ذخیره نشده است.</p>';return;}try{const rows=await Promise.all(m.recordings.map(async r=>{const blob=await dbGet(r.id);if(!blob)return `<div class="audio-record"><p class="muted">صدای ${dateText(r.date)} فقط در مرورگر ضبط یا بارگذاری در دسترس است.</p>${['done','processing'].includes(r.processing?.status)&&typeof reviewSpeech==='function'?`<div id="speech-record-${r.id}">${speechRecordControls(m,r)}</div>`:''}</div>`;const url=blobUrl(blob);return `<div class="audio-record"><div class="section-heading"><small>${dateText(r.date)} · ${r.seconds?fa(Math.ceil(r.seconds/60))+' دقیقه':'فایل بارگذاری‌شده'}</small><a class="text-button" href="${url}" download="ashvin-${r.id}.${r.ext}">${icon('download')} دریافت صدا</a></div><audio controls src="${url}" preload="metadata"></audio><div id="speech-record-${r.id}">${speechRecordControls(m,r)}</div></div>`;}));if(area.isConnected)area.innerHTML=rows.join('');}catch{if(area.isConnected)area.innerHTML='<p class="muted">دسترسی به حافظه صوتی مرورگر ممکن نشد.</p>';}}
 async function showPersonSample(id){const p=person(id);if(!p)return;modal(`نمونه صدای ${esc(p.name)}`,`<p>یک صدای کوتاه، واضح و تک‌نفره انتخاب کنید. این نمونه فقط در مرورگر نگهداری می‌شود و برای تطبیق هویت صوتی پردازش نمی‌شود.</p><div id="samplePlayer"></div><form id="sampleForm" data-id="${p.id}"><label class="field">فایل نمونه صوتی (حداکثر ۱۵ مگابایت)<input type="file" name="sample" accept="audio/*" required></label><label class="checkbox-label"><input type="checkbox" required>این فرد با ذخیره نمونه صدای خود برای معرفی گوینده موافق است.</label>${formActions('ذخیره نمونه صدا')}</form>${p.sample?`<button class="text-button danger spacer" data-action="remove-sample" data-id="${p.id}">حذف نمونه ذخیره‌شده</button>`:''}`);if(p.sample){try{const blob=await dbGet('sample-'+id);const el=$('#samplePlayer');if(blob&&el)el.innerHTML=`<audio style="width:100%;margin-bottom:20px" controls src="${blobUrl(blob)}"></audio>`;}catch{toast('خواندن نمونه صدا ممکن نشد.');}}}
-async function startRecording(id,autoMinutes=false){if(activeRecorder||pendingRecording)return;if(typeof ashvinAudioModuleUnavailable!=='undefined'&&ashvinAudioModuleUnavailable&&autoMinutes){toast(speechReadiness());return;}if(autoMinutes&&!await ensureSpeechAccess()){toast(speechReadiness());return;}if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){toast('این مرورگر ضبط میکروفون را پشتیبانی نمی‌کند. از مرورگر به‌روز و اتصال امن استفاده کنید.');return;}pendingRecording=true;let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});if(!meeting(id)||meeting(id).status==='closed'){stream.getTracks().forEach(t=>t.stop());return;}const rec=new MediaRecorder(stream);const chunks=[];const started=Date.now();rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};rec.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());clearInterval(recordingTimer);activeRecorder=null;const seconds=(Date.now()-started)/1000;const mime=rec.mimeType||chunks[0]?.type||'audio/webm';const blob=new Blob(chunks,{type:mime});if(!blob.size){toast('صدایی ذخیره نشد؛ دوباره ضبط کنید.');render();return;}const record={id:uid(),date:new Date().toISOString(),seconds,autoMinutes,ext:mime.includes('mp4')?'m4a':mime.includes('ogg')?'ogg':'webm'};try{await dbPut(record.id,blob);const m=meeting(id);m.recordings.push(record);m.duration=Math.max(1,Math.round(m.recordings.reduce((s,r)=>s+r.seconds,0)/60));save();toast('صدای جلسه ذخیره شد.');if(autoMinutes){render();await submitSpeech(m,record);}}catch{const url=blobUrl(blob);modal('دریافت فایل ضبط‌شده',`<p>حافظه مرورگر اجازه ذخیره صدا را نداد. فایل را اکنون دریافت کنید.</p><a class="primary" href="${url}" download="ashvin-recording.${record.ext}">دریافت صدای ضبط‌شده</a>`);}render();};rec.onerror=()=>{toast('ضبط با خطا روبه‌رو شد. دسترسی میکروفون را بررسی کنید.');if(rec.state!=='inactive')rec.stop();};rec.start(1000);activeRecorder={rec,id,started};tab='audio';render();recordingTimer=setInterval(()=>{const el=$('#recordStatus');if(el&&activeRecorder){const sec=Math.floor((Date.now()-started)/1000);el.textContent=`در حال ضبط · ${fa(Math.floor(sec/60)).padStart(2,'۰')}:${fa(sec%60).padStart(2,'۰')}`;}},1000);toast('ضبط میکروفون شروع شد.');}catch{stream?.getTracks().forEach(t=>t.stop());toast('دسترسی میکروفون برقرار نشد. مجوز مرورگر و اتصال میکروفون را بررسی کنید.');}finally{pendingRecording=false;}}
+async function startRecording(id,autoMinutes=false){
+ if(activeRecorder||pendingRecording)return;
+ if(typeof ashvinAudioModuleUnavailable!=='undefined'&&ashvinAudioModuleUnavailable&&autoMinutes){toast(speechReadiness());return;}
+ if(autoMinutes&&!await ensureSpeechAccess()){toast(speechReadiness());return;}
+ if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){toast('این مرورگر ضبط میکروفون را پشتیبانی نمی‌کند.');return;}
+ pendingRecording=true;let stream,unlock;
+ try{
+  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+  if(!meeting(id)||meeting(id).status==='closed'){stream.getTracks().forEach(t=>t.stop());return;}
+  const rec=new MediaRecorder(stream),chunks=[],started=Date.now(),key=uid();
+  const meta={id:key,meetingId:id,date:new Date(started).toISOString(),count:0,bytes:0};
+  let writes=Promise.resolve(),degraded=false;
+  if(navigator.locks){
+   const hold=new Promise(done=>{unlock=done});
+   navigator.locks.request('ashvin-record:'+key,()=>hold).catch(()=>{});
+  }
+  rec.ondataavailable=e=>{
+   if(!e.data.size)return;
+   chunks.push(e.data);
+   if(typeof getDb!=='function'||degraded)return;
+   meta.count++;meta.bytes+=e.data.size;
+   const step={...meta,mime:rec.mimeType||e.data.type||'audio/webm',updated:Date.now(),seconds:(Date.now()-started)/1000};
+   writes=writes.then(()=>degraded?null:appendAudioPart(step,e.data)).catch(()=>{
+    degraded=true;toast('ذخیرهٔ تدریجی متوقف شد. صفحه را باز نگه دارید و در پایان فایل را دریافت کنید.');
+   });
+  };
+  rec.onstop=async()=>{
+   stream.getTracks().forEach(t=>t.stop());clearInterval(recordingTimer);
+   const seconds=(Date.now()-started)/1000;
+   const mime=rec.mimeType||chunks[0]?.type||'audio/webm';
+   const blob=new Blob(chunks,{type:mime});
+   const record={id:key,date:meta.date,seconds,autoMinutes,ext:recordExtension(mime)};
+   let saved=false;
+   try{
+    await writes;
+    if(!blob.size){toast('صدایی ذخیره نشد؛ دوباره ضبط کنید.');return;}
+    await saveRecording(meeting(id),record,blob);
+    saved=true;
+    if(meta.count)await discardAudioParts(meta).catch(()=>{});
+    toast('صدای جلسه ذخیره شد.');
+   }catch{
+    const url=typeof URL!=='undefined'&&URL.createObjectURL?URL.createObjectURL(blob):blobUrl(blob);
+    if(typeof document!=='undefined')$('#dialog')?.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true});
+    modal('دریافت فایل ضبط‌شده',`<p>ذخیرهٔ صدا کامل نشد. فایل را اکنون دریافت کنید.</p><a class="primary" href="${url}" download="ashvin-recording.${record.ext}">دریافت صدای ضبط‌شده</a>`);
+   }finally{
+    unlock?.();activeRecorder=null;render();
+   }
+   if(saved&&autoMinutes){
+    try{await submitSpeech(meeting(id),record);}
+    catch{toast('صدای جلسه ذخیره شد. ارسال را دوباره امتحان کنید.');}
+   }
+  };
+  rec.onerror=()=>{toast('ضبط با خطا روبه‌رو شد. دسترسی میکروفون را بررسی کنید.');if(rec.state!=='inactive')rec.stop();};
+  rec.start(1000);activeRecorder={rec,id,started,key};tab='audio';render();
+  recordingTimer=setInterval(()=>{
+   const el=$('#recordStatus');
+   if(el&&activeRecorder){
+    const sec=Math.floor((Date.now()-started)/1000);
+    el.textContent=`در حال ضبط · ${fa(Math.floor(sec/60)).padStart(2,'۰')}:${fa(sec%60).padStart(2,'۰')}${degraded?' · ذخیرهٔ موقت متوقف شد':''}`;
+   }
+  },1000);
+  toast('ضبط میکروفون شروع شد.');
+ }catch{
+  unlock?.();stream?.getTracks().forEach(t=>t.stop());toast('دسترسی میکروفون برقرار نشد. مجوز مرورگر و اتصال میکروفون را بررسی کنید.');
+ }finally{pendingRecording=false;}
+}
+function recordExtension(mime){return mime.includes('mp4')?'m4a':mime.includes('ogg')?'ogg':'webm';}
+async function saveRecording(m,record,blob){
+ if(!m||m.status==='closed')throw Error('Meeting unavailable');
+ await dbPut(record.id,blob);
+ if(m!==meeting(m.id)||m.status==='closed')throw Error('Meeting changed');
+ if(!m.recordings.some(r=>r.id===record.id)){
+  const prior=m.duration;
+  m.recordings.push(record);
+  m.duration=Math.max(1,Math.round(m.recordings.reduce((s,r)=>s+(r.seconds||0),0)/60));
+  if(save()===false){m.recordings.pop();m.duration=prior;throw Error('Storage full');}
+ }
+}
+// Use the existing audio store so other tabs do not need to upgrade the database.
+// A chunk and its manifest commit together. Never assemble a recording across a gap.
+function audioRange(prefix){return IDBKeyRange.bound(prefix,prefix+'\uffff');}
+async function audioWrite(apply){
+ const db=await getDb();
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction('audio','readwrite');
+  tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error||Error('Audio transaction aborted'));
+  try{apply(tx.objectStore('audio'));}catch(err){tx.abort();reject(err);}
+ });
+}
+async function audioRead(prefix){
+ const db=await getDb();
+ return new Promise((resolve,reject)=>{
+  const req=db.transaction('audio').objectStore('audio').getAll(audioRange(prefix));
+  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+ });
+}
+function appendAudioPart(meta,blob){
+ return audioWrite(store=>{
+  store.put(blob,'part:'+meta.id+':'+String(meta.count).padStart(9,'0'));
+  store.put(meta,'resume:'+meta.id);
+ });
+}
+function discardAudioParts(meta){
+ return audioWrite(store=>{
+  store.delete(audioRange('part:'+meta.id+':'));
+  store.delete('resume:'+meta.id);
+ });
+}
+async function recordingBusy(meta){
+ if(activeRecorder?.key===meta.id)return true;
+ if(navigator.locks?.query){
+  const locks=await navigator.locks.query();
+  return locks.held.some(x=>x.name==='ashvin-record:'+meta.id);
+ }
+ return Date.now()-meta.updated<15000;
+}
+async function showAudioRecovery(m){
+ const box=$('#audioRecovery');if(!box||typeof indexedDB==='undefined')return;
+ try{
+  const buttons=[];
+  for(const meta of await audioRead('resume:')){
+   if(meta.meetingId!==m.id)continue;
+   if(await recordingBusy(meta)){
+    if(!activeRecorder&&!navigator.locks?.query)setTimeout(()=>{if(box.isConnected)showAudioRecovery(m);},16000);
+    continue;
+   }
+   if(m.recordings.some(r=>r.id===meta.id)&&(await dbGet(meta.id))?.size>=meta.bytes){
+    await discardAudioParts(meta);continue;
+   }
+   buttons.push(`<button class="secondary small" data-action="restore-record" data-id="${esc(m.id)}" data-record="${esc(meta.id)}">${m.status==='closed'?'دریافت':'بازیابی'} ضبط ناتمام · ${fa(Math.round(meta.seconds))} ثانیه</button>`);
+  }
+  if(buttons.length&&box.isConnected){box.innerHTML=buttons.join(' ');box.hidden=false;}
+ }catch{toast('دسترسی به ضبط‌های ناتمام برقرار نشد.');}
+}
+async function restoreRecording(m,key,button){
+ button.disabled=true;
+ try{
+  const meta=await dbGet('resume:'+key);
+  if(!meta||meta.meetingId!==m.id||meta.id!==key||await recordingBusy(meta))throw Error('Recording unavailable');
+  const parts=await audioRead('part:'+key+':');
+  const blob=new Blob(parts,{type:meta.mime});
+  if(!blob.size||meta.count!==parts.length||meta.bytes!==blob.size)throw Error('Incomplete parts');
+  const ext=recordExtension(meta.mime);
+  if(m.status==='closed'){
+   const a=document.createElement('a');a.href=blobUrl(blob);a.download='ashvin-recovery.'+ext;a.click();return;
+  }
+  // Never restart an interrupted upload or transmit audio without a new user action.
+  await saveRecording(m,{id:key,date:meta.date,seconds:meta.seconds,autoMinutes:false,ext},blob);
+  await discardAudioParts(meta);tab='audio';render();toast('صدای ضبط‌شده تا آخرین بخش ذخیره‌شده بازیابی شد.');
+ }catch{toast('بازیابی کامل نشد. بخش‌های موجود در مرورگر باقی می‌مانند.');}
+ finally{button.disabled=false;}
+}
 function stopRecording(){if(activeRecorder?.rec.state==='recording'){activeRecorder.rec.stop();toast('در حال ذخیره صدای جلسه…');}}
 window.addEventListener('beforeunload',e=>{if(activeRecorder||pendingRecording){e.preventDefault();e.returnValue='';}});
 function exportMeeting(m){if(!m)return;const editor=$('#minutesEditor');if(editor&&m.status!=='closed'){m.minutes=editor.value;save();}const ds=state.decisions.filter(d=>d.meeting===m.id);const text=[m.title,dateText(m.date,{year:'numeric'}),'وضعیت: '+(m.status==='closed'?'تأییدشده':'پیش‌نویس'),'حاضران: '+m.people.map(nameOf).join('، '),'' ,[m.minutes,m.minutesDraft&&!m.minutesLearningBaseline?minutesPlainText(m):''].filter(Boolean).join('\n\n'),'','مصوبات',...ds.map((d,i)=>`${i+1}. ${d.text}\nمسئول: ${nameOf(d.owner)} | مهلت: ${d.due?dateText(d.due+'T12:00:00Z',{year:'numeric'}):'تعیین نشده'} | وضعیت: ${d.done?'انجام‌شده':'باز'}`),'','گفت‌وگوها',...m.transcript.map(t=>`[${t.time}] ${nameOf(t.speaker)}: ${t.text}`)].join('\n');const url=URL.createObjectURL(new Blob(['\ufeff'+text],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=m.title.replace(/[\\/:*?"<>|]/g,'-')+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}

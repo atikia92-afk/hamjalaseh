@@ -66,7 +66,7 @@ def validate_report(data, segments):
     speakers={s['speaker'] for s in segments if s.get('speaker')}
     for group in ('topics','decisions','actions','openQuestions'):
         items=data.get(group)
-        if not isinstance(items,list) or len(items)>40:
+        if not isinstance(items,list) or len(items)>max(40,len(segments)*4):
             raise ValueError('Invalid report section')
         result[group]=[]
         for item in items:
@@ -201,7 +201,7 @@ def request_json(config, prompt, data, schema, name='meeting_minutes', output_bu
             if isinstance(value,list):return [simple(v) for v in value]
             return value
         schema=simple(schema)
-    budget={'extract_meeting':1500,'coverage_meeting':4000,'compose_meeting':6000,'learning_preferences':1500}.get(name,7000)
+    budget={'section_minutes':1800,'overview_minutes':1100,'extract_meeting':1500,'coverage_meeting':4000,'compose_meeting':6000,'learning_preferences':1500}.get(name,7000)
     if output_budget is not None:
         if type(output_budget) is not int or not 100<=output_budget<=7000:raise ValueError('Invalid internal output budget')
         budget=output_budget

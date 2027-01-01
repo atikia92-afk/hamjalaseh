@@ -10,6 +10,9 @@ function fixture(){
 async function bundle(c,m){return {format:'ashvin-minutes-bundle/v1',source:{segmentCount:2,speakerLabels:['S1','S2'],fingerprint:await c.minutesSourceFingerprint(m.recordings[0].processing.result.segments)},report:{sourceJobId:'73d6dfd0-8a0b-4bff-a5b2-4ecb3cf8a260',title:'نسخه تازه',summary:'خلاصه',topics:[{title:'حافظه',summary:'نیاز مطرح شد.',segmentIds:[0]}],decisions:[],actions:[{text:'بررسی حافظه',ownerSpeaker:'S2',dueText:null,segmentIds:[1],reviewEvidence:{segmentId:1,quote:'بررسی می‌کنم.',reason:'تعهد گوینده'}}],openQuestions:[],warnings:[],generatedBy:'cloudflare',quality:{version:'review-v2',reviewed:true,changes:[]}}};}
 (async()=>{
  const {c,m,calls}=fixture(),b=await bundle(c,m),original=copy(m),source=m.recordings[0].processing.result.segments;
+ const longSource=Array.from({length:50},(_,i)=>source[i%2]);
+ const many={...b.report,topics:longSource.map((s,i)=>({title:String(i),summary:s.text,segmentIds:[i]}))};
+ assert.equal(c.minutesImportReport(many,longSource,b.source.speakerLabels).topics.length,50);
  const equivalent=copy(source);equivalent[0].start=1.01;equivalent[0].speaker='other1';equivalent[1].speaker='other2';equivalent[1].text='  بررسي مي کنم.  ';
  assert.equal(await c.minutesSourceFingerprint(equivalent),b.source.fingerprint,'labels, fractional seconds and Persian normalization are stable');
  for(const edit of [x=>x[0].text+=' تغییر',x=>x.reverse(),x=>x[1].speaker='A']){const changed=copy(source);edit(changed);assert.notEqual(await c.minutesSourceFingerprint(changed),b.source.fingerprint);}

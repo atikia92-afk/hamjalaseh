@@ -4,6 +4,12 @@ const result={sourceJobId:'job1',title:'آزمون <script>',summary:'خلاصه
 const m={id:'m1',status:'draft',minutes:'یادداشت دستی',recordings:[{processing:{id:'job1',status:'done',result:{segments:[{start:12,speaker:'S1',text:'متن'}]}},speakerMap:{S1:'p1'}}],transcript:[],people:['p1']};
 const sandbox={document:{addEventListener:(n,f)=>listeners[n]=f,getElementById:id=>id==='dialog'?{close(){}}:null},dateText:()=>'',modal:(title,html)=>messages.push(html),formActions:()=>'',FormData:class {constructor(form){this.form=form;}get(){return this.form.value;}},console,Map,Array,setTimeout:()=>{},clearTimeout,meeting:()=>m,nameOf:()=> 'عطیه',esc:s=>String(s).replace(/</g,'&lt;').replace(/>/g,'&gt;'),formatSpeechTime:s=>'00:'+s,speechRequest:async()=>{calls++;return result;},save:()=>saved++,toast:s=>messages.push(s),render:()=>{},state:{decisions:[]},uid:()=>String(saved)};
 vm.createContext(sandbox);vm.runInContext(fs.readFileSync(__dirname+'/../dist/minutes.js','utf8'),sandbox);
+const longDraft={...result,quality:{version:'section-v2'},summary:'<summary>پیگیری پروژه.</summary>,',
+ topics:[{title:'نیازها و درخواست‌ها',summary:'جلسه را آغاز می‌کنیم.\nاکنون موضوع فروش را بررسی می کنیم.\nقرارداد باید بازبینی شود.',segmentIds:[0]}]};
+const display=sandbox.minutesForDisplay(longDraft);
+assert.equal(display.summary,'پیگیری پروژه.');
+assert.equal(display.topics[0].summary,'قرارداد باید بازبینی شود.');
+assert.ok(longDraft.summary.includes('</summary>'));
 const click=action=>listeners.click({target:{closest:()=>({dataset:{minutes:action,meeting:'m1'}})}});
 (async()=>{
  await sandbox.loadMinutes(m);assert.equal(calls,1);assert.equal(m.minutesDraft.sourceJobId,'job1');await sandbox.loadMinutes(m);assert.equal(calls,1);

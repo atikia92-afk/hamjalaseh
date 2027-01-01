@@ -24,7 +24,7 @@ function minutesImportReport(value,segments,sourceLabels){
  if(typeof value.sourceJobId!=='string'||!/^[-a-f0-9]{36}$/.test(value.sourceJobId))throw Error('شناسه منبع گزارش معتبر نیست.');
  const clean={sourceJobId:value.sourceJobId,title:text(value.title,200),summary:text(value.summary)};
  for(const group of ['topics','decisions','actions','openQuestions']){
-  if(!Array.isArray(value[group])||value[group].length>40)throw Error('بخش‌های گزارش کامل نیستند.');
+  if(!Array.isArray(value[group])||value[group].length>Math.max(40,segments.length*4))throw Error('بخش‌های گزارش کامل نیستند.');
   clean[group]=value[group].map(x=>{
    if(!x||typeof x!=='object'||Array.isArray(x))throw Error('مورد گزارش معتبر نیست.');
    const item={segmentIds:refs(x)};

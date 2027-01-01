@@ -194,7 +194,7 @@ def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=Non
         reference_limit=8 if name=='coverage_meeting' else 5
         schema=bounded_evidence_schema(schema,source_ids,max_refs=reference_limit)
         # Presentation preferences belong to the final report, not intermediate extraction.
-        stage_rules=[x for x in (preferences or {}).get('rules',[]) if name in ('compose_meeting','review_meeting') or x['kind']!='style']
+        stage_rules=[x for x in (preferences or {}).get('rules',[]) if name in ('compose_meeting','review_meeting','section_minutes','overview_minutes') or x['kind']!='style']
         if stage_rules:
             from minutes_learning import POLICY
             prompt+=POLICY
@@ -219,10 +219,15 @@ def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=Non
                 if error.code!='minutes_output' or attempt:raise
             except (ValueError,KeyError,IndexError,TypeError) as error:
                 if attempt:raise ReviewFailure(name,error) from None
-            update({'extract_meeting':'اصلاح خروجی استخراج موضوعات…','compose_meeting':'اصلاح خروجی جمع‌بندی…',
+            update({'section_minutes':'بررسی دوبارهٔ بخش…','overview_minutes':'بازبینی جمع‌بندی…',
+                'check_minutes':'بازبینی درخواست‌ها و تعهدات…',
+                'extract_meeting':'اصلاح خروجی استخراج موضوعات…','compose_meeting':'اصلاح خروجی جمع‌بندی…',
                 'coverage_meeting':'اصلاح بررسی بخش‌های بدون ارجاع…','review_meeting':'اصلاح خروجی بازبینی نهایی…'}[name])
             prompt+=' خروجی قبلی از بررسی اعتبار عبور نکرد. فقط JSON کامل و کوتاه مطابق قالب بدهید. شناسه‌ها را دقیقاً از ورودی بردارید؛ هر quote باید عین زیررشته یک بخش باشد. تمام تصمیم‌ها و اقدامات باید بررسی شوند.'
     parts=chunks(segments);extracts=[];inventory=[]
+    if len(parts)>=4:
+        from long_minutes import run_long
+        return run_long(segments,parts,checked,update,checkpoint,preferences)
     for number,part in enumerate(parts):
         update(f'استخراج موضوعات و تعهدها · بخش {number+1} از {len(parts)}')
         allowed={s['segmentId'] for s in part}
@@ -238,7 +243,9 @@ def run_pipeline(segments,complete,progress=None,checkpoint=None,preferences=Non
             'نقل کامل گفتگو و تکرار یک موضوع را ننویسید؛ این محدودیت اختصار فقط برای استخراج میانی است.',part,report_schema(),'extract_meeting',check_extract,source_ids=allowed)
         extracts.append(extracted)
         for topic in extracted['topics']:inventory.append({'id':'T'+str(len(inventory)),**topic})
-    if len(inventory)>40:raise MinutesError('minutes_long','موضوعات جلسه برای یک گزارش زیاد است؛ جلسه را به بخش‌های کوتاه‌تر تقسیم کنید.',400)
+    if len(inventory)>40:
+        from long_minutes import run_long
+        return run_long(segments,parts,checked,update,checkpoint,preferences)
     update('ساخت پیش‌نویس با حفظ موضوعات استخراج‌شده…')
     schema=report_schema();schema['properties']['topics']['items']['properties']['inventoryIds']=arr(STRING)
     schema['properties']['topics']['items']['required'].append('inventoryIds')

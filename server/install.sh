@@ -6,6 +6,7 @@ install -d -m 0755 /opt/ashvin
 install -d -m 0700 /etc/ashvin
 install -m 0644 "$source_dir/minutes_service.py" /opt/ashvin/minutes_service.py
 install -m 0644 "$source_dir/minutes_pipeline.py" /opt/ashvin/minutes_pipeline.py
+install -m 0644 "$source_dir/long_minutes.py" /opt/ashvin/long_minutes.py
 install -m 0644 "$source_dir/minutes_learning.py" /opt/ashvin/minutes_learning.py
 install -m 0644 "$source_dir/meeting_store.py" /opt/ashvin/meeting_store.py
 install -m 0644 "$source_dir/test_workspace.py" /opt/ashvin/test_workspace.py

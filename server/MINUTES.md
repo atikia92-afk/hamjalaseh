@@ -1,5 +1,15 @@
 # Private minutes processing
 
+## Long meetings and interruption recovery
+
+The server uses `long_minutes.py` for four or more transcript chunks or an intermediate inventory exceeding 40 topics. Deploy it together with `minutes_pipeline.py` and `minutes_service.py`. The transcript limit remains 180,000 characters. The new path uses short structured outputs with one global source ID per finding. It groups equivalent headings and supplies a bounded set of notes to the summary model while keeping the full topic list in the report.
+
+After two invalid responses for a section, the worker bisects the source range up to three times. Split points and validated model outputs persist in the existing job checkpoint store. Retrying the same job reuses valid work. Quota and access errors propagate without splitting. A terminal failure leaves the prior draft intact. Temporary processing jobs and checkpoints expire independently of the private meeting workspace.
+
+The long report uses a separate candidate review and source checks for decisions, actions and requests. Its quality metadata distinguishes this from the full-transcript review of short meetings. Confirm the draft against its evidence before closing it. The model may miss implicit commitments and overlapping speech.
+
+While recording, the browser writes each nonempty MediaRecorder chunk and its manifest in one transaction in the existing local audio store. After interruption, reopen the same meeting in the same browser profile and choose the recovery button. Recovery checks part count and byte length and does not send audio automatically. Completed saves remove the temporary chunks. Uncommitted audio, cleared browser storage and audio spoken while the device sleeps cannot be recovered. Keep the page open until saving finishes.
+
 ## Persistent meeting links
 
 `GET /workspace` and revision-checked `POST /workspace` use the same private owner session as processing. The workspace stores real meetings, participant names/maps, transcript, report versions and follow-ups independently of temporary jobs. Demo meetings, audio blobs and voice samples are excluded. Anonymous requests and foreign origins are rejected; responses are not cached. The SQLite state directory remains private. A maximum of 20 previous workspace revisions is retained for recovery; this is not an off-server backup.

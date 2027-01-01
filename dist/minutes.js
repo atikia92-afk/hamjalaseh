@@ -118,8 +118,21 @@ function minutesEvidence(m,item){
 function freshActions(m){
  return (m.minutesDraft?.actions||[]).filter((x,i)=>!state.decisions.some(d=>d.meeting===m.id&&(d.minutesSource===m.minutesDraft.sourceJobId+':'+i||normalizeMinutesText(d.text)===normalizeMinutesText(x.text))));
 }
+function minutesForDisplay(d){
+ if(!d||!d.quality?.version?.startsWith('section-'))return d;
+ // Clean generated prose only. Preserve the source, editable notes and evidence.
+ const clean=s=>s.replace(/^\s*<(?:title|summary)>\s*/i,'').replace(/\s*<\/(?:title|summary)>\s*[,،]?\s*$/i,'').trim();
+ const topics=d.topics.map(t=>{
+  const title=clean(t.title);let summary=clean(t.summary);
+  if(title==='نیازها و درخواست‌ها'){
+   summary=summary.split('\n').filter(line=>! /^(?:اکنون |حالا )?(?:جلسه را|موضوع )[^؟?!]* (?:آغاز|شروع|بررسی|مطرح|تمام) می[ ‌]?کنیم[.!]?$/.test(line.trim())).join('\n');
+  }
+  return {...t,title,summary};
+ }).filter(t=>t.summary);
+ return {...d,title:clean(d.title),summary:clean(d.summary),topics};
+}
 function minutesReportHtml(m,interactive=true){
- const d=m.minutesDraft;if(!d)return '';
+ const d=minutesForDisplay(m.minutesDraft);if(!d)return '';
  const group=(title,items,template,extra='')=>{
   if(!items?.length)return '';
   const rows=items.map(item=>`<section>${template(item)}${interactive?minutesEvidence(m,item):''}</section>`).join('');
@@ -135,7 +148,7 @@ function minutesReportHtml(m,interactive=true){
   ${group('تصمیم‌ها',approved,text)}
   ${group('اقدام‌ها',d.actions,x=>`<p>${esc(x.text)}</p><p class="faint">${esc(minutesOwner(m,x.ownerSpeaker))}${x.dueText?' · '+esc(x.dueText):''}</p>`,add)}
   ${group('پیشنهادها',proposed,text)}
-  ${group('محورهای گفت‌وگو',d.topics,x=>`<h4>${esc(x.title)}</h4><p>${esc(x.summary)}</p>`)}
+  ${group('محورهای گفت‌وگو',d.topics,x=>`<h4>${esc(x.title)}</h4><p>${esc(x.summary).replace(/\n/g,'<br>')}</p>`)}
   ${group('پرسش‌های باز',d.openQuestions,text)}
   ${minutesQualityHtml(m,interactive)}
  </div>`;
@@ -204,7 +217,7 @@ async function loadMinutes(m,generate=false,force=false){
  refreshMinutesPanel(m);
 }
 function minutesPlainText(m){
- const d=m.minutesDraft;
+ const d=minutesForDisplay(m.minutesDraft);
  const group=(label,items,template)=>items.length?[label,...items.map(template)]:[];
  return [d.title,d.summary,...group('محورهای گفت‌وگو',d.topics,x=>x.title+'\n'+x.summary),
   ...group('تصمیم‌ها و پیشنهادها',d.decisions,x=>(x.status==='agreed'?'توافق: ':'پیشنهاد: ')+x.text),
